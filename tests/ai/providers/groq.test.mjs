@@ -202,7 +202,7 @@ test('getModels returns both model configs with correct verified flags', () => {
   const models = adapter.getModels();
   assert.equal(models.length, 2);
   const byId = Object.fromEntries(models.map((m) => [m.id, m]));
-  assert.equal(byId['gpt-oss-120b'].verified, true);
+  assert.equal(byId['openai/gpt-oss-120b'].verified, true);
   assert.equal(byId['qwen/qwen3.8-27b'].verified, true);
 });
 
@@ -211,6 +211,6 @@ test('getModels returns both model configs with correct verified flags', () => {
 test('providerId and modelIds are correct', () => {
   const adapter = createAdapter({ secret: 'key' });
   assert.equal(adapter.providerId, 'groq');
-  assert.ok(adapter.modelIds.includes('gpt-oss-120b'));
+  assert.ok(adapter.modelIds.includes('openai/gpt-oss-120b'));
   assert.ok(adapter.modelIds.includes('qwen/qwen3.8-27b'));
 });

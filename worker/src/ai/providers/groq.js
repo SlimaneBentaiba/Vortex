@@ -4,7 +4,7 @@
 // Auth: Authorization: Bearer {GROQ_API_KEY} (server-side only).
 //
 // Models:
-//   - gpt-oss-120b          (model ID NOT verified against a live endpoint — see KNOWN LIMITATIONS)
+//   - openai/gpt-oss-120b          (model ID NOT verified against a live endpoint — see KNOWN LIMITATIONS)
 //   - qwen/qwen3.8-27b      (verified from prior diagnostic evidence)
 //
 // Neither GPT-OSS 120B nor Qwen 3.8 27B has been confirmed as currently available
@@ -31,7 +31,7 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 
 // Model registry. `verified` is true only where diagnostic evidence confirms the ID.
 export const MODELS = [
-  { id: 'gpt-oss-120b', verified: true, provider: PROVIDER_ID },
+  { id: 'openai/gpt-oss-120b', verified: true, provider: PROVIDER_ID },
   { id: 'qwen/qwen3.8-27b', verified: true, provider: PROVIDER_ID },
 ];
 

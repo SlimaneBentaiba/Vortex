@@ -1,8 +1,9 @@
-# AI Layer (P1.1–P1.5)
+# AI Layer (P1.1–P1.3)
 
-The AI layer is connected to `POST /api/chat` through Agent Core v1 (`runAgent`)
-and the Smart AI Router (`selectModel`). Provider adapters, contract, transport,
-registry, router, and chat orchestration are all present and tested.
+The AI layer is implemented but **not yet connected to a chat endpoint**.
+No `POST /api/chat` route exists, the frontend chat is not wired to AI, and the
+Smart AI Router is not invoked by any Worker endpoint. Provider adapters,
+contract, transport, registry, and router are all present and tested.
 
 ## Files
 
@@ -77,7 +78,7 @@ false`).
 
 ### `providers/groq.js` — Groq adapter
 
-Chat Completions API. Bearer authorization header. Models: `gpt-oss-120b`,
+Chat Completions API. Bearer authorization header. Models: `openai/gpt-oss-120b`,
 `qwen/qwen3.8-27b` (`verified: true` for qwen).
 
 ### `providers/nvidia.js` — NVIDIA adapter
@@ -101,11 +102,14 @@ headers. Model: `openrouter/free` (`verified: true`).
 - **Unknown is not supported.** Capabilities in state `unknown` (or missing)
   are never treated as `supported` by the Router.
 - **Free-tier must be explicitly confirmed.** Only `freeTierEligible === true`
-  models qualify. All seven registered models are marked `freeTierEligible: true`
-  and `verified: true`, ranked deterministically by registry order.
+  models qualify. All seven registered models currently have `freeTierEligible:
+  null`, so every `selectModel()` call returns `no_eligible_model` until
+  free-tier eligibility is verified for at least one model.
 - **No paid fallback.** The Router never selects a `freeTierEligible === false`
   model and never infers free-tier eligibility from provider names or model
   families.
+- **No Chat API yet.** No `POST /api/chat` route exists, the frontend chat is
+  not wired to AI, and no provider is called by any Worker endpoint.
 
 ## Provider adapters
 
@@ -229,8 +233,9 @@ Dependencies: `memoryService`, `actor`, `env`, optional `modelCoordinator` and
 ## Boundaries and constraints
 
 - **Zero-cost, free-only.** Agent Core inherits strict free-only enforcement
-  from the Router. Only models marked `freeTierEligible === true` with configured
-  API keys are eligible; paid fallbacks are never used.
+  from the Router. All seven models currently have `freeTierEligible: null`,
+  so model calls return `no_eligible_model` and the agent responds with a safe
+  unavailability message.
 - **No tool execution.** Tool planning produces descriptions only. No external
   action is taken by any Agent Core module.
 - **No provider execution.** Agent Core never calls provider APIs directly;

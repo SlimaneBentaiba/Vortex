@@ -60,10 +60,10 @@ function validateCapabilities(capabilities) {
  */
 const TIER_PRIORITY = Object.freeze({
   fast: [
-    'groq|gpt-oss-120b',
     'groq|qwen/qwen3.8-27b',
-    'gemini|gemini-3.8-flash',
+    'groq|openai/gpt-oss-120b',
     'openrouter|openrouter/free',
+    'gemini|gemini-3.8-flash',
     'gemini|gemini-4-hydrogen',
     'nvidia|nvidia/nemotron-3.5-bolt-e4b',
     'nvidia|mistral-large-4',
@@ -73,7 +73,7 @@ const TIER_PRIORITY = Object.freeze({
     'nvidia|nvidia/nemotron-3.5-bolt-e4b',
     'nvidia|mistral-large-4',
     'gemini|gemini-3.8-flash',
-    'groq|gpt-oss-120b',
+    'groq|openai/gpt-oss-120b',
     'groq|qwen/qwen3.8-27b',
     'openrouter|openrouter/free',
   ],

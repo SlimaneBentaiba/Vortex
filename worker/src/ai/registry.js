@@ -90,7 +90,7 @@ const ENTRIES = Object.freeze([
   // --- Groq ---
   {
     provider: 'groq',
-    modelId: 'gpt-oss-120b',
+    modelId: 'openai/gpt-oss-120b',
     verified: true,
     contextWindow: null,
     maxOutputTokens: null,

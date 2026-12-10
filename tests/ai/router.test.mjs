@@ -62,7 +62,7 @@ test('whitespace-only API key treated as missing credentials', () => {
   const result = selectModel({ capabilities: ['text'], env: whitespaceEnv });
   assert.equal(result.ok, true);
   assert.equal(result.selection.provider, 'groq');
-  assert.equal(result.selection.modelId, 'gpt-oss-120b');
+  assert.equal(result.selection.modelId, 'openai/gpt-oss-120b');
   const geminiEntries = result.excluded.filter((c) => c.provider === 'gemini');
   assert.equal(geminiEntries.length, 2);
   for (const g of geminiEntries) {
@@ -232,7 +232,7 @@ test('tier=fast prioritizes Groq fast model first when configured', () => {
   const result = selectModel({ capabilities: ['text'], env: FULL_ENV, tier: 'fast' });
   assert.equal(result.ok, true);
   assert.equal(result.selection.provider, 'groq');
-  assert.equal(result.selection.modelId, 'gpt-oss-120b');
+  assert.equal(result.selection.modelId, 'qwen/qwen3.8-27b');
 });
 
 test('tier=complex prioritizes Gemini 4 Hydrogen first when configured', () => {

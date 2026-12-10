@@ -46,7 +46,7 @@ test('all seven model targets are registered', () => {
   assert.deepEqual(ids, [
     'gemini|gemini-3.8-flash',
     'gemini|gemini-4-hydrogen',
-    'groq|gpt-oss-120b',
+    'groq|openai/gpt-oss-120b',
     'groq|qwen/qwen3.8-27b',
     'nvidia|mistral-large-4',
     'nvidia|nvidia/nemotron-3.5-bolt-e4b',
@@ -89,7 +89,7 @@ test('getModel returns undefined for unknown provider/model', () => {
 
 test('getModelIdsByProvider returns correct IDs per provider', () => {
   assert.deepEqual(getModelIdsByProvider('gemini').sort(), ['gemini-3.8-flash', 'gemini-4-hydrogen']);
-  assert.deepEqual(getModelIdsByProvider('groq').sort(), ['gpt-oss-120b', 'qwen/qwen3.8-27b']);
+  assert.deepEqual(getModelIdsByProvider('groq').sort(), ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b']);
   assert.deepEqual(getModelIdsByProvider('nvidia').sort(), ['mistral-large-4', 'nvidia/nemotron-3.5-bolt-e4b']);
   assert.deepEqual(getModelIdsByProvider('openrouter'), ['openrouter/free']);
   assert.deepEqual(getModelIdsByProvider('nonexistent'), []);
