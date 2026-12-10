@@ -1,0 +1,82 @@
+/* VORTEX layout: app grid, sidebar (drawer on narrow screens), top bar. */
+
+.app {
+  display: grid;
+  grid-template-columns: 1fr;
+  height: 100vh;
+  height: 100dvh;   /* mobile browsers: ignore the collapsing address bar */
+}
+
+.main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* ---------- Sidebar: drawer by default (narrow screens) ---------- */
+.sidebar {
+  position: fixed;
+  inset: 0 auto 0 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+  width: min(var(--sidebar-width), 86vw);
+  padding: 1rem 1rem calc(1rem + env(safe-area-inset-bottom));
+  padding-top: calc(1rem + env(safe-area-inset-top));
+  background: var(--surface);
+  border-right: 1px solid var(--line);
+  transform: translateX(-100%);
+  visibility: hidden;   /* closed drawer is not focusable or announced */
+  transition: transform 0.2s ease, visibility 0s linear 0.2s;
+}
+
+.sidebar.is-open {
+  transform: translateX(0);
+  visibility: visible;
+  transition: transform 0.2s ease, visibility 0s;
+}
+
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  background: rgb(8 12 20 / 0.5);
+}
+.scrim[hidden] { display: none; }
+
+/* ---------- Top bar ---------- */
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  padding-top: calc(0.5rem + env(safe-area-inset-top));
+  border-bottom: 1px solid var(--line);
+}
+
+.topbar__title {
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+/* ---------- Wide screens: persistent sidebar ---------- */
+@media (min-width: 52rem) {
+  .app { grid-template-columns: var(--sidebar-width) 1fr; }
+
+  .sidebar {
+    position: static;
+    width: auto;
+    transform: none;
+    visibility: visible;
+    transition: none;
+  }
+
+  .scrim { display: none; }
+  /* Two-class selectors so these beat .icon-button's display (components.css). */
+  .topbar .topbar__menu,
+  .sidebar .sidebar__close { display: none; }
+
+  .topbar { padding-top: 0.5rem; padding-inline: 1.5rem; }
+}

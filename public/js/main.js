@@ -1,0 +1,212 @@
+// VORTEX frontend entry point. Wires the UI modules together.
+// Firebase Authentication milestone: Google Sign-In + authenticated API access.
+
+import { checkHealth, getMe, sendChat } from './api/client.js';
+import { createChat } from './ui/chat.js';
+import { initComposer } from './ui/composer.js';
+import { initSidebar } from './ui/sidebar.js';
+import { initMicPlaceholder } from './voice/mic-placeholder.js';
+import {
+  signInWithGoogle,
+  signOutUser,
+  subscribeAuthState,
+  currentAuthState,
+} from './auth/auth.js';
+
+const $ = (id) => document.getElementById(id);
+
+const chat = createChat({ log: $('chat-log'), emptyState: $('empty-state') });
+
+const sidebar = initSidebar({
+  sidebar: $('sidebar'),
+  scrim: $('scrim'),
+  openButton: $('sidebar-open'),
+  closeButton: $('sidebar-close'),
+  mainRegion: $('main-region'),
+});
+
+const composer = initComposer({
+  form: $('composer'),
+  input: $('message-input'),
+  sendButton: $('send-button'),
+  async onSend(text) {
+    // Disable composer while the request is in flight.
+    composer.setLoading(true);
+    chat.addUserMessage(text);
+    chat.showLoading();
+
+    try {
+      const result = await sendChat(text);
+
+      if (result.status === 'clarification_needed' && result.response) {
+        // Clarification is a valid assistant response even though Agent Core
+        // marks it as not-completed (ok=false). Do not replace it with an error.
+        chat.addAssistantMessage(result.response);
+      } else if (result.ok) {
+        // Display the Agent Core response.
+        const responseText = result.response || '(no response)';
+        chat.addAssistantMessage(responseText);
+
+        // Show a user-friendly note when no eligible free model is available.
+        if (result.status === 'unavailable') {
+          chat.addError(
+            'No verified free AI model is currently available to process your message. ' +
+            'Please try again later.'
+          );
+        }
+      } else {
+        // Handle error cases safely.
+        let message = 'Failed to send your message. Please try again.';
+        if (result.error === 'unauthorized') {
+          message = 'Your session has expired. Please sign in again.';
+        } else if (result.error === 'forbidden') {
+          message = 'This account is not authorized to use VORTEX.';
+        } else if (result.error === 'unavailable') {
+          message =
+            'No verified free AI model is currently available to process your message. ' +
+            'Please try again later.';
+        } else if (result.error === 'invalid_input') {
+          message = 'Your message could not be processed. Please check it and try again.';
+        } else if (result.error === 'timed_out') {
+          message = 'The request timed out. Please try again.';
+        } else if (result.error === 'unreachable') {
+          message = 'Cannot reach the backend. Please check your connection.';
+        } else if (result.error === 'unconfigured') {
+          message = 'The backend is not configured yet.';
+        }
+        chat.addError(message);
+      }
+    } catch {
+      chat.addError('Failed to send your message. Please try again.');
+    } finally {
+      chat.hideLoading();
+      composer.setLoading(false);
+    }
+  },
+});
+
+$('new-chat').addEventListener('click', () => {
+  chat.clear();
+  sidebar.close({ restoreFocus: false });
+  composer.focus();
+});
+
+// Transient messages share the hint line under the composer.
+const hint = $('composer-hint');
+const defaultHint = hint.textContent;
+let hintTimer;
+function say(message) {
+  hint.textContent = message;
+  clearTimeout(hintTimer);
+  hintTimer = setTimeout(() => { hint.textContent = defaultHint; }, 5000);
+}
+initMicPlaceholder({ button: $('mic-button'), say });
+
+// Backend status chip.
+const BACKEND_TEXT = {
+  online: 'Backend online',
+  offline: 'Backend unreachable',
+  unconfigured: 'Backend not configured',
+};
+async function refreshBackendStatus() {
+  const { state } = await checkHealth();
+  const el = $('backend-status');
+  el.dataset.state = state;
+  el.querySelector('.backend__text').textContent = BACKEND_TEXT[state];
+}
+refreshBackendStatus();
+
+// Auth UI elements.
+const authStatus = $('auth-status');
+const accountText = $('account-text');
+const signInButton = $('sign-in-button');
+const signedInView = $('signed-in-view');
+const accountEmail = $('account-email');
+const signOutButton = $('sign-out-button');
+const accessDenied = $('access-denied');
+
+let currentAuth = null;
+
+function updateAuthUI(state) {
+  currentAuth = state;
+
+  if (!state) {
+    // Not signed in.
+    authStatus.classList.remove('auth-hidden');
+    accountText.textContent = 'Not signed in.';
+    accountText.classList.remove('auth-hidden');
+    signInButton.classList.remove('auth-hidden');
+    signedInView.classList.add('auth-hidden');
+    accessDenied.classList.add('auth-hidden');
+    return;
+  }
+
+  // Signed in.
+  authStatus.classList.remove('auth-hidden');
+  accountText.classList.add('auth-hidden');
+  signInButton.classList.add('auth-hidden');
+  signedInView.classList.remove('auth-hidden');
+  accountEmail.textContent = state.email ?? 'Unknown email';
+
+  if (state.authorized) {
+    accessDenied.classList.add('auth-hidden');
+    say(`Signed in as ${state.email}`);
+  } else {
+    accessDenied.classList.remove('auth-hidden');
+    say('Access denied: this account is not authorized to use VORTEX.');
+  }
+}
+
+signInButton.addEventListener('click', async () => {
+  try {
+    await signInWithGoogle();
+  } catch (error) {
+    let message = 'Sign-in failed.';
+    if (error.code === 'auth/popup-closed-by-user') message = 'Sign-in was cancelled.';
+    else if (error.code === 'auth/popup-blocked') message = 'Popups are blocked. Please allow popups for this site.';
+    else if (error.code === 'auth/network-request-failed') message = 'Network error. Please check your connection.';
+    else if (error.code) message = `Sign-in error: ${error.code.replace('auth/', '')}.`;
+    say(message);
+    console.error('Sign-in failed:', error);
+  }
+});
+
+signOutButton.addEventListener('click', async () => {
+  try {
+    await signOutUser();
+  } catch (error) {
+    say('Sign-out failed.');
+    console.error('Sign-out failed:', error);
+  }
+});
+
+// Initialize auth state subscription.
+subscribeAuthState(updateAuthUI);
+
+// Also check current state synchronously (handles page reload).
+const initial = currentAuthState();
+if (initial) updateAuthUI(initial);
+
+// Verify /api/me when signed in.
+async function verifyMe() {
+  if (!currentAuth || !currentAuth.authorized) return;
+  const result = await getMe();
+  if (!result.ok) {
+    say(`API check: ${result.error}`);
+  }
+}
+
+// Re-check /api/me whenever auth state becomes authorized.
+subscribeAuthState(async (state) => {
+  updateAuthUI(state);
+  if (state && state.authorized) await verifyMe();
+});
+
+// Service worker (needs HTTPS or localhost). Failure is non-fatal.
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch((error) => {
+      console.warn('Service worker registration failed:', error);
+    });
+  });
+}

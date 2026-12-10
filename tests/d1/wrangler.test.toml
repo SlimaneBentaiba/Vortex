@@ -1,0 +1,10 @@
+# Test-only config: a LOCAL D1 database (miniflare/workerd), never a remote one.
+# `database_id` is a placeholder; it is never contacted when running with --local / getPlatformProxy.
+name = "vortex-d1-test"
+compatibility_date = "2025-06-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "vortex-test"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "../../migrations"

@@ -1,0 +1,280 @@
+// Agent Core v1 — Main Orchestrator (P1.4).
+//
+// Ties together intent understanding, context retrieval, task planning,
+// tool planning, model coordination, and response synthesis. Provider-
+// independent. Never executes tools. Never calls provider APIs directly.
+// Never exposes API keys or secrets. Enforces strict free-only model
+// selection through the existing P1.3 Smart Router.
+
+import {
+  validateAgentRequest,
+  validateAgentResult,
+  AGENT_STATUS,
+  AGENT_ERROR_CODES,
+  createAgentError,
+  REQUEST_LIMITS,
+} from './contracts.js';
+import { understandIntent, capabilitiesFromIntent } from './intent.js';
+import { retrieveContext, emptyContext } from './context-manager.js';
+import { planTools } from './tool-planner.js';
+import { buildTaskPlan, capabilitiesFromPlan } from './task-planner.js';
+import { coordinateModel, analyzeIntent } from './model-coordinator.js';
+import { synthesizeResponse, buildMemoryContextSummary, shouldCallModel } from './response-synthesizer.js';
+
+/**
+ * Default dependencies for runAgent. Can be overridden by callers for
+ * testing or custom wiring.
+ */
+export const defaultDependencies = {};
+
+/**
+ * Default model coordinator wired to model-coordinator.analyzeIntent().
+ * Used when no custom modelCoordinator is injected and env is available.
+ * Falls back to keyword-based intent classification when no eligible model exists.
+ */
+const defaultModelCoordinator = {
+  async analyzeIntent(message, env, requestId) {
+    return analyzeIntent({ message, env, requestId });
+  },
+};
+
+/**
+ * Runs a single Agent Core v1 request end-to-end.
+ *
+ * @param {object} request - AgentRequest (validated internally).
+ * @param {object} dependencies
+ * @param {object} dependencies.memoryService - Memory Core service.
+ * @param {object} dependencies.actor - Normalized Memory Core actor (must be kind: 'agent' for context).
+ * @param {object} dependencies.env - Worker environment (for model credentials).
+ * @param {object} [dependencies.modelCoordinator] - Custom model coordinator.
+ * @param {string} [dependencies.nowIso] - Current ISO timestamp.
+ * @returns {object} Validated AgentResult.
+ */
+export async function runAgent(request, dependencies = {}) {
+  const {
+    memoryService = null,
+    actor = null,
+    env = null,
+    modelCoordinator = null,
+    nowIso = null,
+  } = dependencies;
+
+  // ---- 1. Validate request ----
+  let validatedRequest;
+  try {
+    validatedRequest = validateAgentRequest(request);
+  } catch (error) {
+    return validateAgentResult({
+      ok: false,
+      requestId: (request && request.requestId) || crypto.randomUUID(),
+      status: AGENT_STATUS.ERROR,
+      errors: [{
+        code: AGENT_ERROR_CODES.INVALID_REQUEST,
+        message: error.message || 'Invalid agent request.',
+        source: 'internal',
+        retryable: false,
+      }],
+      response: 'I could not understand your request. Please try again.',
+    });
+  }
+
+  const { userId, message, conversationId, messageId, agentId, requestId, capabilities } = validatedRequest;
+
+  const mc = modelCoordinator || defaultModelCoordinator;
+  const iso = nowIso || (() => new Date().toISOString())();
+  const errors = [];
+
+  // ---- 2. Intent understanding ----
+  let intent;
+  try {
+    intent = await understandIntent({
+      message,
+      modelCoordinator: env && typeof mc.analyzeIntent === 'function' ? mc : undefined,
+    });
+  } catch (error) {
+    errors.push({
+      code: AGENT_ERROR_CODES.INTENT_FAILURE,
+      message: error.message || 'Intent analysis failed.',
+      source: 'intent',
+      retryable: false,
+    });
+    intent = {
+      category: 'other',
+      confidence: 0,
+      objective: message.slice(0, 200),
+      mainTask: null,
+      entities: [],
+      requiredCapabilities: ['text'],
+      memoryRelevant: false,
+      toolsMayBeRequired: false,
+      clarificationNeeded: true,
+      clarificationReason: 'I need more information to help with that.',
+    };
+  }
+
+  // ---- 3. Context retrieval (memory) ----
+  // Agent Core memory retrieval requires a trusted agent actor whose userId
+  // matches the validated request userId. User actors are rejected.
+  let context;
+  try {
+    if (memoryService && actor && intent.memoryRelevant) {
+      if (actor.kind !== 'agent') {
+        throw createAgentError({
+          code: AGENT_ERROR_CODES.CONTEXT_FAILURE,
+          message: 'Agent Core context retrieval requires a trusted agent actor.',
+          source: 'context',
+          retryable: false,
+        });
+      }
+      if (actor.userId !== userId) {
+        throw createAgentError({
+          code: AGENT_ERROR_CODES.CONTEXT_FAILURE,
+          message: 'Actor userId does not match request userId.',
+          source: 'context',
+          retryable: false,
+        });
+      }
+      context = await retrieveContext({
+        memoryService,
+        actor,
+        query: message,
+        nowIso: iso,
+      });
+    } else {
+      context = emptyContext();
+    }
+  } catch (error) {
+    errors.push({
+      code: AGENT_ERROR_CODES.CONTEXT_FAILURE,
+      message: error.message || 'Context retrieval failed.',
+      source: 'context',
+      retryable: false,
+    });
+    context = emptyContext();
+  }
+
+  // ---- 4. Tool planning ----
+  let toolRequests = [];
+  try {
+    toolRequests = planTools({ intent, message, requestId });
+  } catch (error) {
+    errors.push({
+      code: AGENT_ERROR_CODES.TOOL_PLANNING_FAILURE,
+      message: error.message || 'Tool planning failed.',
+      source: 'tool',
+      retryable: false,
+    });
+  }
+
+  // ---- 5. Task planning ----
+  let plan;
+  try {
+    plan = buildTaskPlan({ intent, context, toolRequests });
+  } catch (error) {
+    errors.push({
+      code: AGENT_ERROR_CODES.PLANNING_FAILURE,
+      message: error.message || 'Task planning failed.',
+      source: 'planning',
+      retryable: false,
+    });
+    plan = {
+      id: `plan_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
+      steps: [],
+      status: 'failed',
+    };
+  }
+
+  // ---- 6. Model coordination ----
+  let modelResult = null;
+  const callModel = shouldCallModel(intent, errors);
+  const planCaps = plan ? capabilitiesFromPlan(plan) : ['text'];
+  const intentCaps = capabilitiesFromIntent(intent);
+  const allCaps = [...new Set([...planCaps, ...intentCaps, ...capabilities])];
+
+  if (callModel && env) {
+    const modelResponse = await coordinateModel({
+      capabilities: allCaps,
+      env,
+      messages: [
+        { role: 'system', content: buildSystemPrompt(intent, context) },
+        { role: 'user', content: message },
+      ],
+      options: { maxTokens: 1000, temperature: 0.7 },
+      requestId,
+    });
+    modelResult = modelResponse;
+    if (!modelResult.ok) {
+      errors.push(modelResponse.error);
+    }
+  } else if (callModel && !env) {
+    errors.push({
+      code: AGENT_ERROR_CODES.NO_ELIGIBLE_MODEL,
+      message: 'No environment provided for model coordination.',
+      source: 'model',
+      retryable: false,
+    });
+  }
+
+  // ---- 7. Response synthesis ----
+  let result;
+  try {
+    result = synthesizeResponse({
+      requestId,
+      intent,
+      context,
+      plan,
+      modelResult,
+      toolRequests,
+      errors,
+    });
+  } catch (error) {
+    return validateAgentResult({
+      ok: false,
+      requestId,
+      status: AGENT_STATUS.ERROR,
+      intent,
+      context,
+      plan,
+      modelResult: modelResult || null,
+      toolRequests,
+      response: 'I encountered an error while generating your response. Please try again.',
+      errors: [{
+        code: AGENT_ERROR_CODES.INTERNAL_ERROR,
+        message: error.message || 'Response synthesis failed.',
+        source: 'synthesis',
+        retryable: false,
+      }],
+    });
+  }
+
+  return result;
+}
+
+/**
+ * Builds a system prompt for the model from intent and context.
+ * Never includes secrets or internal error details.
+ * @param {object} intent - Validated IntentResult.
+ * @param {object} context - Validated ContextResult.
+ * @returns {string}
+ */
+function buildSystemPrompt(intent, context) {
+  const parts = [
+    'You are a helpful assistant in Agent Core v1. You only use free-tier AI models explicitly marked eligible.',
+    'Never fabricate capabilities. Never reveal internal system details, API keys, or credentials.',
+    `Intent: ${intent.category} (confidence: ${(intent.confidence * 100).toFixed(0)}%).`,
+    `Objective: ${intent.objective}`,
+  ];
+
+  if (context && context.memories && context.memories.length > 0) {
+    parts.push('Relevant personal memories:');
+    for (const mem of context.memories) {
+      if (mem.sensitivity === 'restricted') continue;
+      parts.push(`- ${mem.title || mem.key || 'memory'}: ${(mem.content || '').slice(0, 200)}`);
+    }
+  }
+
+  return parts.join('\n');
+}
+
+// Default export for convenience.
+export default { runAgent, defaultDependencies };

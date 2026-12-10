@@ -1,0 +1,28 @@
+# Cloudflare Worker configuration for the VORTEX backend.
+# Free plan compatible. Not deployed yet.
+name = "vortex-worker"
+main = "worker/src/index.js"
+# Pin the runtime behaviour date. Safe to leave; review when upgrading Wrangler.
+compatibility_date = "2025-06-01"
+
+# Non-secret defaults. Override locally with .dev.vars. Secrets must NEVER be
+# placed here - use `wrangler secret put` for deployed Workers.
+[vars]
+# Browser origins allowed to call the Worker (scheme + host only, no path).
+ALLOWED_ORIGINS = "http://localhost:8788,https://ninjasp2008-stack.github.io"
+# Firebase project whose ID tokens are accepted. Public identifier, not a secret.
+FIREBASE_PROJECT_ID = "vortex-b335c"
+# ALLOWED_EMAILS (who may use VORTEX) is deliberately NOT here: this repo is public.
+# Set it as a secret:  npx wrangler secret put ALLOWED_EMAILS   (locally: .dev.vars)
+
+# Local D1 database for Memory Core (Phase B). Uses placeholder ID; --local flag
+# makes it use miniflare/workerd without contacting Cloudflare.
+[[d1_databases]]
+binding = "DB"
+database_name = "vortex-db"
+database_id = "8fbe9f4b-395e-4318-ab1e-aacf14ae1eef"
+migrations_dir = "./migrations"
+
+# Local dev port is fixed so the frontend config can point at it.
+[dev]
+port = 8787

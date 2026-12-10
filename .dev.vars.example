@@ -1,0 +1,15 @@
+# Copy to `.dev.vars` (git-ignored) for `wrangler dev`.
+# Placeholders only. No secrets are required for this milestone.
+ALLOWED_ORIGINS=http://localhost:8788
+FIREBASE_PROJECT_ID=<your-firebase-project-id>
+# Real address goes in your private .dev.vars only, never in this file.
+ALLOWED_EMAILS=<your-allowed-email>
+
+# --- AI provider secrets (P1.1) -------------------------------------------
+# These ARE secrets: Worker-side only, never in public/ or Git.
+# Set each one with:  npx wrangler secret put <NAME>
+# Locally, add the real value to your private .dev.vars (git-ignored).
+GEMINI_API_KEY=<set-with-wrangler-secret>
+GROQ_API_KEY=<set-with-wrangler-secret>
+NVIDIA_API_KEY=<set-with-wrangler-secret>
+OPENROUTER_API_KEY=<set-with-wrangler-secret>

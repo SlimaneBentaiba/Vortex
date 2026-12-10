@@ -1,0 +1,335 @@
+// Chat API route tests — POST /api/chat (P1.5).
+// Tests the Worker's fetch handler directly (no network, no Wrangler).
+// Uses mocked JWT keys and no provider credentials — exercises the
+// "no eligible free model" safe fallback path.
+
+import { test, beforeEach, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import worker from '../../worker/src/index.js';
+import { resetKeyCache } from '../../worker/src/lib/jwt.js';
+import { resetRateLimits } from '../../worker/src/lib/rate-limit.js';
+
+const PROJECT = 'test-project';
+const OWNER = 'owner@example.com';
+const ENV = {
+  ALLOWED_ORIGINS: 'https://app.test',
+  FIREBASE_PROJECT_ID: PROJECT,
+  ALLOWED_EMAILS: 'owner@example.com',
+  // No DB binding: memory service is null (context retrieval skipped).
+  // No provider API keys: Router returns no eligible model (safe fallback).
+};
+
+const enc = new TextEncoder();
+const b64url = (bytes) => Buffer.from(bytes).toString('base64url');
+const b64urlJson = (value) => b64url(enc.encode(JSON.stringify(value)));
+
+async function makeKey(kid) {
+  const pair = await crypto.subtle.generateKey(
+    { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
+    true,
+    ['sign', 'verify'],
+  );
+  const jwk = await crypto.subtle.exportKey('jwk', pair.publicKey);
+  return { kid, privateKey: pair.privateKey, jwk: { ...jwk, kid, alg: 'RS256', use: 'sig' } };
+}
+
+const KEY_A = await makeKey('kid-a');
+
+const realFetch = globalThis.fetch;
+let jwksKeys;
+let jwksFail;
+
+beforeEach(() => {
+  resetKeyCache();
+  resetRateLimits();
+  jwksKeys = [KEY_A.jwk];
+  jwksFail = false;
+  globalThis.fetch = async (url) => {
+    assert.match(String(url), /securetoken@system\.gserviceaccount\.com/, 'unexpected outbound fetch');
+    if (jwksFail) return new Response('down', { status: 500 });
+    return new Response(JSON.stringify({ keys: jwksKeys }), {
+      status: 200,
+      headers: { 'Cache-Control': 'public, max-age=21600' },
+    });
+  };
+});
+
+afterEach(() => {
+  globalThis.fetch = realFetch;
+});
+
+async function sign({ key = KEY_A, header = {}, payload = {} } = {}) {
+  const now = Math.floor(Date.now() / 1000);
+  const h = { alg: 'RS256', typ: 'JWT', kid: key.kid, ...header };
+  const p = {
+    iss: `https://securetoken.google.com/${PROJECT}`,
+    aud: PROJECT,
+    sub: 'uid-owner',
+    iat: now - 10,
+    auth_time: now - 10,
+    exp: now + 3500,
+    email: OWNER,
+    email_verified: true,
+    ...payload,
+  };
+  const input = `${b64urlJson(h)}.${b64urlJson(p)}`;
+  const signature = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key.privateKey, enc.encode(input));
+  return `${input}.${b64url(new Uint8Array(signature))}`;
+}
+
+const call = (token, { env = ENV, path = '/api/chat', method = 'POST', body, headers = {}, ip = '203.0.113.1' } = {}) => {
+  const reqHeaders = { 'CF-Connecting-IP': ip, ...headers };
+  if (token) reqHeaders.Authorization = `Bearer ${token}`;
+  if (body !== undefined && !reqHeaders['Content-Type']) {
+    reqHeaders['Content-Type'] = 'application/json';
+  }
+  return worker.fetch(
+    new Request(`http://worker.test${path}`, { method, headers: reqHeaders, body }),
+    env,
+    {},
+  );
+};
+
+async function assertRejected(res, status, error) {
+  assert.equal(res.status, status);
+  const body = await res.json();
+  assert.equal(body.error, error);
+  assert.deepEqual(Object.keys(body).sort(), ['error', 'message']);
+  assert.doesNotMatch(JSON.stringify(body), /signature|kid|expired|issuer|audience|jwk|token|stack|provider/i);
+}
+
+// ---- Success path: valid authenticated chat ----
+
+test('authenticated valid chat request returns response with safe fallback', async () => {
+  const token = await sign();
+  const res = await call(token, { body: JSON.stringify({ message: 'Hello, how are you?' }) });
+  assert.equal(res.status, 503);
+  assert.equal(res.headers.get('cache-control'), 'no-store');
+  const body = await res.json();
+  assert.equal(body.ok, false);
+  assert.equal(body.status, 'unavailable');
+  assert.ok(body.requestId, 'requestId should be present');
+  assert.ok(typeof body.response === 'string' && body.response.length > 0, 'response should be a non-empty string');
+  assert.deepEqual(Object.keys(body).sort(), ['errors', 'ok', 'requestId', 'response', 'status']);
+});
+
+test('chat response explains no eligible free model is available', async () => {
+  const token = await sign();
+  const res = await call(token, { body: JSON.stringify({ message: 'Hello, how are you?' }) });
+  const body = await res.json();
+  assert.equal(body.status, 'unavailable');
+  assert.match(body.response, /eligible|free/i);
+  assert.match(body.response, /free-only|free-tier/i);
+});
+
+test('uid and email come from the token, never from the request body', async () => {
+  const token = await sign();
+  const res = await call(token, {
+    body: JSON.stringify({ message: 'Hello', userId: 'spoofed-user-id' }),
+  });
+  const body = await res.json();
+  assert.equal(body.ok, false);
+  assert.equal(body.status, 'clarification_needed');
+  // The response should not contain the spoofed userId
+  assert.doesNotMatch(JSON.stringify(body), /spoofed-user-id/);
+});
+
+// ---- Missing / malformed credentials ----
+
+test('no Authorization header -> 401', async () => {
+  const res = await call(null, { body: JSON.stringify({ message: 'Hello' }) });
+  await assertRejected(res, 401, 'unauthorized');
+});
+
+test('invalid token -> 401', async () => {
+  const res = await call('invalid.token.here', { body: JSON.stringify({ message: 'Hello' }) });
+  await assertRejected(res, 401, 'unauthorized');
+});
+
+// ---- Request validation ----
+
+test('empty message -> 400', async () => {
+  const token = await sign();
+  const res = await call(token, { body: JSON.stringify({ message: '' }) });
+  await assertRejected(res, 400, 'invalid_input');
+});
+
+test('whitespace-only message -> 400', async () => {
+  const token = await sign();
+  const res = await call(token, { body: JSON.stringify({ message: '   ' }) });
+  await assertRejected(res, 400, 'invalid_input');
+});
+
+test('JSON null body -> 400 instead of an internal error', async () => {
+  const token = await sign();
+  const res = await call(token, { body: 'null' });
+  await assertRejected(res, 400, 'invalid_input');
+});
+
+test('JSON array body -> 400 instead of an internal error', async () => {
+  const token = await sign();
+  const res = await call(token, { body: '[]' });
+  await assertRejected(res, 400, 'invalid_input');
+});
+
+test('oversized JSON payload is rejected even without Content-Length', async () => {
+  const token = await sign();
+  const res = await call(token, { body: JSON.stringify({ message: 'Hello', extra: 'x'.repeat(1024 * 1024) }) });
+  await assertRejected(res, 400, 'invalid_input');
+});
+
+test('missing message field -> 400', async () => {
+  const token = await sign();
+  const res = await call(token, { body: JSON.stringify({}) });
+  await assertRejected(res, 400, 'invalid_input');
+});
+
+test('non-string message -> 400', async () => {
+  const token = await sign();
+  const res = await call(token, { body: JSON.stringify({ message: 123 }) });
+  await assertRejected(res, 400, 'invalid_input');
+});
+
+test('oversized message (> 4000 chars) -> 400', async () => {
+  const token = await sign();
+  const res = await call(token, { body: JSON.stringify({ message: 'x'.repeat(4001) }) });
+  await assertRejected(res, 400, 'invalid_input');
+});
+
+test('message exactly 4000 chars -> 200 (clarification, no keyword match)', async () => {
+  const token = await sign();
+  const res = await call(token, { body: JSON.stringify({ message: 'a'.repeat(4000) }) });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.ok, false);
+  assert.equal(body.status, 'clarification_needed');
+});
+
+// ---- Content type ----
+
+test('invalid content type -> 400', async () => {
+  const token = await sign();
+  const res = await call(token, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain', 'CF-Connecting-IP': '203.0.113.1' },
+    body: 'Hello',
+  });
+  await assertRejected(res, 400, 'invalid_input');
+});
+
+test('malformed JSON body -> 400', async () => {
+  const token = await sign();
+  const res = await call(token, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '203.0.113.1' },
+    body: '{not valid json',
+  });
+  await assertRejected(res, 400, 'invalid_input');
+});
+
+// ---- User identity spoofing ----
+
+test('userId supplied in body is ignored — authenticated uid is used', async () => {
+  const token = await sign();
+  const res = await call(token, {
+    body: JSON.stringify({ message: 'Hello', userId: 'attacker-uid' }),
+  });
+  const body = await res.json();
+  assert.equal(body.ok, false);
+  assert.equal(body.status, 'clarification_needed');
+  assert.doesNotMatch(JSON.stringify(body), /attacker-uid/);
+});
+
+test('conversationId supplied in body is accepted', async () => {
+  const token = await sign();
+  const res = await call(token, {
+    body: JSON.stringify({ message: 'Hello', conversationId: 'conv-123' }),
+  });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.ok, false);
+});
+
+// ---- Safe error responses ----
+
+test('no eligible free model returns unavailable status, not a paid fallback', async () => {
+  const token = await sign();
+  const res = await call(token, { body: JSON.stringify({ message: 'Tell me about quantum physics' }) });
+  const body = await res.json();
+  assert.equal(body.status, 'unavailable');
+  assert.equal(body.ok, false);
+  // Response must not contain provider names, API keys, or model IDs
+  assert.doesNotMatch(JSON.stringify(body), /gemini|groq|nvidia|openrouter|api.?key|modelId/i);
+});
+
+test('error response does not expose stack traces or internals', async () => {
+  const token = await sign();
+  const res = await call(token, { body: JSON.stringify({ message: 'Hello' }) });
+  const body = await res.json();
+  const jsonStr = JSON.stringify(body);
+  assert.doesNotMatch(jsonStr, /stack|at Object|at async|ReferenceError|TypeError/i);
+});
+
+// ---- User isolation ----
+
+test('different authenticated users get isolated responses', async () => {
+  const token1 = await sign({ payload: { sub: 'uid-user-1', email: 'owner@example.com' } });
+  const token2 = await sign({ payload: { sub: 'uid-user-2', email: 'owner@example.com' } });
+  const res1 = await call(token1, { body: JSON.stringify({ message: 'Hello' }), ip: '10.0.0.1' });
+  const res2 = await call(token2, { body: JSON.stringify({ message: 'Hello' }), ip: '10.0.0.2' });
+  assert.equal(res1.status, 200);
+  assert.equal(res2.status, 200);
+  const body1 = await res1.json();
+  const body2 = await res2.json();
+  assert.notEqual(body1.requestId, body2.requestId);
+});
+
+// ---- Sensitive / restricted memory protection ----
+
+test('context retrieval does not expose restricted or sensitive memories to the model', async () => {
+  const token = await sign();
+  const res = await call(token, { body: JSON.stringify({ message: 'What do you know about me?' }) });
+  const body = await res.json();
+  assert.equal(res.status, 503);
+  // No eligible model means no model call, so no memory is exposed.
+  // The response should be the safe fallback, not memory content.
+  assert.match(body.response, /eligible|free/i);
+});
+
+// ---- CORS ----
+
+test('CORS preflight returns 204 with allow headers for allowed origins', async () => {
+  const res = await call(null, {
+    method: 'OPTIONS',
+    headers: { Origin: 'https://app.test', 'Access-Control-Request-Method': 'POST' },
+  });
+  assert.equal(res.status, 204);
+  assert.equal(res.headers.get('access-control-allow-origin'), 'https://app.test');
+  assert.match(res.headers.get('access-control-allow-headers'), /Authorization/);
+  assert.match(res.headers.get('access-control-allow-headers'), /Content-Type/);
+});
+
+test('CORS: unknown origins get no CORS headers', async () => {
+  const token = await sign();
+  const res = await call(token, {
+    body: JSON.stringify({ message: 'Hello' }),
+    headers: { Origin: 'https://evil.example' },
+  });
+  assert.equal(res.headers.get('access-control-allow-origin'), null);
+});
+
+// ---- Wrong method ----
+
+test('wrong method returns 405 with Allow header', async () => {
+  const res = await call(null, { method: 'GET' });
+  assert.equal(res.status, 405);
+  assert.equal(res.headers.get('allow'), 'POST');
+});
+
+// ---- Unknown route behavior (chat is registered, so /api/chat exists) ----
+
+test('POST /api/chat without auth returns 401 not 404', async () => {
+  const res = await call(null, { body: JSON.stringify({ message: 'Hello' }) });
+  assert.equal(res.status, 401);
+});

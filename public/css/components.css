@@ -1,0 +1,243 @@
+/* VORTEX components: brand, nav, buttons, chat, composer, status. */
+
+/* ---------- Brand ---------- */
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+.brand__mark { width: 1.9rem; height: 1.9rem; flex: none; }
+.brand__name {
+  font-size: 1.1rem;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+}
+.sidebar__close { margin-left: auto; }
+
+/* The logo: three spiral arms. */
+.mark {
+  fill: none;
+  stroke: var(--current);
+  stroke-width: 7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ---------- Buttons ---------- */
+.icon-button {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 2.75rem;   /* 44px minimum touch target */
+  height: 2.75rem;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-s);
+  color: var(--ink);
+  cursor: pointer;
+}
+.icon-button:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.icon-button svg,
+.nav__item svg {
+  width: 1.4rem;
+  height: 1.4rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ---------- Navigation ---------- */
+.nav__list { display: grid; gap: 0.25rem; }
+
+.nav__item {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius-s);
+  text-align: left;
+}
+
+.nav__item--action {
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-weight: 600;
+  cursor: pointer;
+}
+.nav__item--action:hover { border-color: var(--current); }
+
+.nav__item--planned { color: var(--ink-soft); }
+
+.tag {
+  margin-left: auto;
+  padding: 0.05rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+/* ---------- Sidebar footer: account + backend status ---------- */
+.sidebar__foot {
+  display: grid;
+  gap: 0.6rem;
+  margin-top: auto;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+  font-size: 0.875rem;
+  color: var(--ink-soft);
+}
+
+.backend { display: flex; align-items: center; gap: 0.5rem; }
+.backend__dot {
+  width: 0.6rem;
+  height: 0.6rem;
+  flex: none;
+  border-radius: 50%;
+  background: var(--ink-soft);
+}
+.backend[data-state="online"]  .backend__dot { background: var(--ok); }
+.backend[data-state="offline"] .backend__dot { background: var(--warn); }
+
+/* ---------- Chat ---------- */
+.chat {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.chat__log {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.75rem;
+  width: 100%;
+  max-width: var(--column);
+  margin-inline: auto;
+  padding: 1.25rem 1rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* Empty state: the one expressive moment (the mark draws in once). */
+.empty {
+  margin: auto;
+  max-width: 30rem;
+  text-align: center;
+}
+.empty__mark { width: 7.5rem; height: 7.5rem; margin-bottom: 1rem; }
+.empty__title { font-size: 1.5rem; font-weight: 700; line-height: 1.25; }
+.empty__text { margin-top: 0.6rem; color: var(--ink-soft); }
+
+.mark--draw path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: draw 1.4s cubic-bezier(0.2, 0.7, 0.2, 1) forwards;
+}
+.mark--draw path:nth-child(2) { animation-delay: 0.15s; }
+.mark--draw path:nth-child(3) { animation-delay: 0.3s; }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+
+/* Reduced motion: skip the draw-in but keep the logo visible (fully drawn). */
+@media (prefers-reduced-motion: reduce) {
+  .mark--draw path { stroke-dashoffset: 0; }
+}
+
+/* Messages */
+.message {
+  max-width: 85%;
+  padding: 0.65rem 0.95rem;
+  border-radius: var(--radius-m);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;   /* keep the person's line breaks */
+}
+.message--user {
+  align-self: flex-end;
+  background: var(--current);
+  color: var(--on-current);
+  border-bottom-right-radius: 0.3rem;
+}
+
+/* System notices are clearly not assistant replies. */
+.notice {
+  align-self: stretch;
+  padding: 0.65rem 0.95rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--eddy);
+  border-radius: var(--radius-s);
+  color: var(--ink);
+  font-size: 0.9375rem;
+}
+
+/* ---------- Composer ---------- */
+.composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.25rem;
+  width: calc(100% - 2rem);
+  max-width: var(--column);
+  margin-inline: auto;
+  padding: 0.4rem 0.4rem 0.4rem 0.9rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-l);
+}
+.composer:focus-within {
+  border-color: var(--current);
+  outline: 2px solid var(--current);
+  outline-offset: 0;
+}
+
+.composer__input {
+  flex: 1;
+  min-width: 0;
+  max-height: 10rem;
+  padding: 0.6rem 0;
+  background: transparent;
+  border: 0;
+  outline: 0;   /* focus ring is drawn on the whole composer instead */
+  resize: none;
+  line-height: 1.45;
+}
+.composer__input::placeholder { color: var(--ink-soft); opacity: 1; }
+
+.composer__mic[aria-disabled="true"] { color: var(--ink-soft); cursor: not-allowed; }
+
+.send-button {
+  align-self: flex-end;
+  min-width: 4.5rem;
+  height: 2.75rem;
+  padding: 0 1.1rem;
+  background: var(--current);
+  border: 0;
+  border-radius: var(--radius-m);
+  color: var(--on-current);
+  font-weight: 600;
+  cursor: pointer;
+}
+.send-button:disabled {
+  background: var(--line);
+  color: var(--ink-soft);
+  cursor: not-allowed;
+}
+
+.composer__hint {
+  width: calc(100% - 2rem);
+  max-width: var(--column);
+  margin-inline: auto;
+  padding: 0.4rem 0.25rem calc(0.6rem + env(safe-area-inset-bottom));
+  color: var(--ink-soft);
+  font-size: 0.8125rem;
+}
+
+/* ---------- Auth status ---------- */
+.auth-hidden { display: none !important; }
+.auth-denied { color: var(--warn); font-size: 0.875rem; }

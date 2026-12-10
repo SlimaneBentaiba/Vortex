@@ -1,0 +1,100 @@
+/* VORTEX base: design tokens, reset, accessibility helpers.
+   Light and dark themes follow the operating system setting.
+   System fonts only: free, fast, no external requests, works offline. */
+
+:root {
+  color-scheme: light dark;
+
+  /* Light theme */
+  --paper: #edf0f5;         /* app background */
+  --surface: #ffffff;       /* sidebar, composer, notices */
+  --ink: #172033;           /* primary text */
+  --ink-soft: #4a5568;      /* secondary text (6.8:1 on paper) */
+  --line: #cfd6e2;          /* borders and dividers */
+  --current: #0b6e78;       /* brand accent (white text 5.8:1) */
+  --on-current: #ffffff;
+  --eddy: #b7791f;          /* notices: attention without alarm */
+  --ok: #1f7a4d;
+  --warn: #a85b00;
+
+  --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI Variable Text",
+          "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+
+  --radius-s: 0.5rem;
+  --radius-m: 0.875rem;
+  --radius-l: 1.25rem;
+  --sidebar-width: 17rem;
+  --column: 44rem;          /* max chat line length, roughly 70 characters */
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #0f141e;
+    --surface: #171e2c;
+    --ink: #e8ecf4;
+    --ink-soft: #a3aec2;
+    --line: #2b3548;
+    --current: #4fc3cc;
+    --on-current: #0a1a1d;
+    --eddy: #e0a83c;
+    --ok: #5fcf95;
+    --warn: #f0a24b;
+  }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 1rem;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, p, ul { margin: 0; padding: 0; }
+ul { list-style: none; }
+button, textarea { font: inherit; color: inherit; }
+
+/* Visible keyboard focus everywhere. */
+:focus-visible {
+  outline: 2px solid var(--current);
+  outline-offset: 2px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.skip-link {
+  position: absolute;
+  left: 0.75rem;
+  top: -4rem;
+  z-index: 100;
+  padding: 0.6rem 0.9rem;
+  background: var(--current);
+  color: var(--on-current);
+  border-radius: var(--radius-s);
+  text-decoration: none;
+  font-weight: 600;
+}
+.skip-link:focus { top: 0.75rem; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

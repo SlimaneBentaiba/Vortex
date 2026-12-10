@@ -1,0 +1,68 @@
+// VORTEX Worker entry point.
+// Routes: GET /api/health (public), GET /api/me (authenticated), and Memory Core API (authenticated).
+
+import { handleHealth } from './routes/health.js';
+import { handleMe } from './routes/me.js';
+import { handleChat } from './routes/chat.js';
+import { memoryRoutes } from './routes/memory.js';
+import { json, withCors } from './lib/http.js';
+import { createRouter } from './lib/router.js';
+
+/** Static route table for simple routes. */
+const staticRoutes = {
+  '/api/health': { GET: handleHealth },
+  '/api/me': { GET: handleMe },
+  '/api/chat': { POST: handleChat },
+};
+
+/** Parameterized router for memory routes. */
+const paramRouter = createRouter(memoryRoutes);
+
+async function route(request, env, ctx) {
+  const { pathname } = new URL(request.url);
+
+  // Check static routes first
+  const staticMethods = staticRoutes[pathname];
+  if (staticMethods) {
+    if (request.method === 'OPTIONS') return new Response(null, { status: 204 });
+    const handler = staticMethods[request.method];
+    if (!handler) {
+      return json(
+        { error: 'method_not_allowed', message: `Use ${Object.keys(staticMethods).join(', ')}.` },
+        405,
+        { Allow: Object.keys(staticMethods).join(', ') },
+      );
+    }
+    return handler(request, env, ctx);
+  }
+
+  // Check parameterized routes
+  const paramMatch = paramRouter.match(pathname);
+  if (paramMatch) {
+    if (request.method === 'OPTIONS') return new Response(null, { status: 204 });
+    const handler = paramMatch.methods[request.method];
+    if (!handler) {
+      return json(
+        { error: 'method_not_allowed', message: `Use ${Object.keys(paramMatch.methods).join(', ')}.` },
+        405,
+        { Allow: Object.keys(paramMatch.methods).join(', ') },
+      );
+    }
+    return handler(request, env, ctx, paramMatch.params);
+  }
+
+  return json({ error: 'not_found', message: 'No such route.' }, 404);
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    let response;
+    try {
+      response = await route(request, env, ctx);
+    } catch (error) {
+      console.error('Unhandled Worker error:', error);
+      response = json({ error: 'internal_error', message: 'Something went wrong.' }, 500);
+    }
+    return withCors(request, env, response);
+  },
+};
