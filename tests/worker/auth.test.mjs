@@ -331,7 +331,7 @@ test('the real allowlist never appears in committed config; the project ID is co
   const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
   assert.doesNotMatch(read('wrangler.toml'), /^\s*ALLOWED_EMAILS\s*=/m, 'ALLOWED_EMAILS must be a secret');
   assert.match(read('wrangler.toml'), /FIREBASE_PROJECT_ID\s*=\s*"vortex-b335c"/);
-  assert.match(read('wrangler.toml'), /ALLOWED_ORIGINS\s*=\s*"[^"]*https:\/\/ninjasp2008-stack\.github\.io"/);
+  assert.match(read('wrangler.toml'), /ALLOWED_ORIGINS\s*=\s*"[^"]*https:\/\/slimanebentaiba\.github\.io"/);
   for (const file of ['.env.example', '.dev.vars.example']) {
     assert.doesNotMatch(read(file), /@gmail\.com|@outlook\.com|@hotmail\.com|@yahoo\./i, `${file} must only hold placeholders`);
   }
