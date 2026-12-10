@@ -35,8 +35,9 @@ const DEFAULT_TEMPERATURE = 0.7;
  * @param {object} params
  * @returns {object}
  */
-function buildAiRequest({ messages, options = {}, requestId } = {}) {
+function buildAiRequest({ model, messages, options = {}, requestId } = {}) {
   return {
+    ...(model ? { model } : {}),
     messages: messages || [],
     options: {
       maxTokens: typeof options.maxTokens === 'number' ? options.maxTokens : DEFAULT_MAX_TOKENS,
@@ -134,7 +135,7 @@ export async function coordinateModel({ capabilities, env, messages, options, re
   }
 
   // Step 4: Build and send the request through the adapter.
-  const aiRequest = buildAiRequest({ messages, options, requestId });
+  const aiRequest = buildAiRequest({ model: modelId, messages, options, requestId });
   let modelResponse;
   try {
     modelResponse = await adapter.send(aiRequest);
@@ -289,7 +290,9 @@ export async function analyzeIntent({ message, env, requestId } = {}) {
 
   // Try to parse model output as JSON intent. Model output is untrusted.
   try {
-    const parsed = JSON.parse(result.result.content || '{}');
+    const raw = (result.result.content || '{}').trim();
+    const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+    const parsed = JSON.parse(cleaned || '{}');
     return {
       ok: true,
       intent: {
