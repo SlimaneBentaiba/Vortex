@@ -30,11 +30,17 @@ export function createChat({ log, emptyState }) {
     },
 
     /** Add the assistant's response. */
-    addAssistantMessage(text) {
+    addAssistantMessage(text, modelInfo) {
       removeLoading();
       const el = document.createElement('div');
       el.className = 'message message--assistant';
       el.textContent = text;
+      if (modelInfo && (modelInfo.provider || modelInfo.model)) {
+        const meta = document.createElement('div');
+        meta.className = 'message__meta';
+        meta.textContent = [modelInfo.provider, modelInfo.model].filter(Boolean).join(' · ');
+        el.append(meta);
+      }
       append(el);
     },
 

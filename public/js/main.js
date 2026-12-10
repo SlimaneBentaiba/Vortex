@@ -45,7 +45,7 @@ const composer = initComposer({
       } else if (result.ok) {
         // Display the Agent Core response.
         const responseText = result.response || '(no response)';
-        chat.addAssistantMessage(responseText);
+        chat.addAssistantMessage(responseText, result.model);
 
         // Show a user-friendly note when no eligible free model is available.
         if (result.status === 'unavailable') {

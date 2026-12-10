@@ -112,6 +112,14 @@ export async function handleChat(request, env) {
     requestId: result.requestId,
     status: result.status,
     response: result.response || null,
+    ...(result.modelResult
+      ? {
+          model: {
+            provider: result.modelResult.provider || null,
+            model: result.modelResult.actualModel || result.modelResult.model || null,
+          },
+        }
+      : {}),
     errors: result.errors || [],
   }, httpStatus);
 }

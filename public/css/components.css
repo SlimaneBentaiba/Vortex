@@ -241,3 +241,10 @@
 /* ---------- Auth status ---------- */
 .auth-hidden { display: none !important; }
 .auth-denied { color: var(--warn); font-size: 0.875rem; }
+
+.message__meta {
+  margin-top: 6px;
+  font-size: 0.72rem;
+  opacity: 0.65;
+  letter-spacing: 0.02em;
+}
