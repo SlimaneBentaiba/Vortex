@@ -105,69 +105,88 @@ export async function coordinateModel({ capabilities, env, messages, options, re
     };
   }
 
-  const { provider, modelId } = selection.selection;
+  const candidates = [selection.selection, ...(selection.alternatives || [])];
+  let lastFailure = null;
 
-  // Step 3: Create adapter through the existing factory.
-  let adapter;
-  try {
-    adapter = createAdapter(provider, env);
-  } catch (error) {
-    if (error instanceof MissingApiKeyError) {
+  for (const candidate of candidates) {
+    const { provider, modelId } = candidate;
+
+    // Step 3: Create adapter through the existing factory.
+    let adapter;
+    try {
+      adapter = createAdapter(provider, env);
+    } catch (error) {
+      if (error instanceof MissingApiKeyError) {
+        lastFailure = {
+          ok: false,
+          error: createAgentError({
+            code: AGENT_ERROR_CODES.PROVIDER_UNAVAILABLE,
+            message: `Provider ${provider} is not configured.`,
+            source: 'model',
+            retryable: false,
+          }),
+        };
+      } else {
+        lastFailure = {
+          ok: false,
+          error: createAgentError({
+            code: AGENT_ERROR_CODES.INTERNAL_ERROR,
+            message: `Failed to create provider adapter for ${provider}.`,
+            source: 'model',
+            retryable: false,
+          }),
+        };
+      }
+      continue;
+    }
+
+    // Step 4: Build and send the request through the adapter.
+    const aiRequest = buildAiRequest({ model: modelId, messages, options, requestId });
+    let modelResponse;
+    try {
+      modelResponse = await adapter.send(aiRequest);
+    } catch (error) {
+      lastFailure = handleProviderError(error, provider);
+      continue;
+    }
+
+    // Step 5: Validate and normalize the model output. Model output is untrusted.
+    try {
       return {
+        ok: true,
+        result: validateModelResult({
+          provider,
+          model: modelId,
+          actualModel: modelResponse.actualModel,
+          content: modelResponse.content,
+          usage: modelResponse.usage,
+          durationMs: modelResponse.durationMs,
+          finishReason: modelResponse.finishReason,
+        }),
+      };
+    } catch (error) {
+      lastFailure = {
         ok: false,
         error: createAgentError({
-          code: AGENT_ERROR_CODES.PROVIDER_UNAVAILABLE,
-          message: `Provider ${provider} is not configured.`,
+          code: AGENT_ERROR_CODES.INVALID_MODEL_OUTPUT,
+          message: 'Model response failed validation.',
           source: 'model',
           retryable: false,
         }),
       };
+      continue;
     }
-    return {
-      ok: false,
-      error: createAgentError({
-        code: AGENT_ERROR_CODES.INTERNAL_ERROR,
-        message: `Failed to create provider adapter for ${provider}.`,
-        source: 'model',
-        retryable: false,
-      }),
-    };
   }
 
-  // Step 4: Build and send the request through the adapter.
-  const aiRequest = buildAiRequest({ model: modelId, messages, options, requestId });
-  let modelResponse;
-  try {
-    modelResponse = await adapter.send(aiRequest);
-  } catch (error) {
-    return handleProviderError(error, provider);
-  }
-
-  // Step 5: Validate and normalize the model output. Model output is untrusted.
-  try {
-    return {
-      ok: true,
-      result: validateModelResult({
-        provider,
-        model: modelId,
-        actualModel: modelResponse.actualModel,
-        content: modelResponse.content,
-        usage: modelResponse.usage,
-        durationMs: modelResponse.durationMs,
-        finishReason: modelResponse.finishReason,
-      }),
-    };
-  } catch (error) {
-    return {
-      ok: false,
-      error: createAgentError({
-        code: AGENT_ERROR_CODES.INVALID_MODEL_OUTPUT,
-        message: 'Model response failed validation.',
-        source: 'model',
-        retryable: false,
-      }),
-    };
-  }
+  return lastFailure || {
+    ok: false,
+    error: createAgentError({
+      code: AGENT_ERROR_CODES.PROVIDER_UNAVAILABLE,
+      message: 'All eligible models failed.',
+      source: 'model',
+      retryable: true,
+    }),
+  };
 }
 
 /**
@@ -280,7 +299,7 @@ export async function analyzeIntent({ message, env, requestId } = {}) {
     capabilities: ['text'],
     env,
     messages,
-    options: { maxTokens: 500, temperature: 0.3 },
+    options: { maxTokens: 2048, temperature: 0.3 },
     requestId,
   });
 
@@ -292,7 +311,8 @@ export async function analyzeIntent({ message, env, requestId } = {}) {
   try {
     const raw = (result.result.content || '{}').trim();
     const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
-    const parsed = JSON.parse(cleaned || '{}');
+    const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+    const parsed = JSON.parse((jsonMatch ? jsonMatch[0] : cleaned) || '{}');
     return {
       ok: true,
       intent: {

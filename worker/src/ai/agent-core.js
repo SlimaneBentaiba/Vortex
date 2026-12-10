@@ -80,7 +80,11 @@ export async function runAgent(request, dependencies = {}) {
 
   const { userId, message, conversationId, messageId, agentId, requestId, capabilities } = validatedRequest;
 
-  const mc = modelCoordinator || { async analyzeIntent(msg) { return analyzeIntent({ message: msg, env, requestId }); } };
+  const mc = modelCoordinator || {
+    async analyzeIntent(msg) {
+      return analyzeIntent({ message: msg, env, requestId });
+    },
+  };
   const iso = nowIso || (() => new Date().toISOString())();
   const errors = [];
 
