@@ -9,7 +9,7 @@ compatibility_date = "2025-06-01"
 # placed here - use `wrangler secret put` for deployed Workers.
 [vars]
 # Browser origins allowed to call the Worker (scheme + host only, no path).
-ALLOWED_ORIGINS = "http://localhost:8788,https://ninjasp2008-stack.github.io"
+ALLOWED_ORIGINS = "http://localhost:8788,https://slimanebentaiba.github.io"
 # Firebase project whose ID tokens are accepted. Public identifier, not a secret.
 FIREBASE_PROJECT_ID = "vortex-b335c"
 # ALLOWED_EMAILS (who may use VORTEX) is deliberately NOT here: this repo is public.
