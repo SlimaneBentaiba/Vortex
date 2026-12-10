@@ -58,7 +58,28 @@ function validateCapabilities(capabilities) {
  * @param {object} [params.env] - Worker environment, used only to check for configured provider API keys.
  * @returns {object} Structured selection result (ok: true) or no-eligible-model result (ok: false).
  */
-export function selectModel({ capabilities, env } = {}) {
+const TIER_PRIORITY = Object.freeze({
+  fast: [
+    'groq|gpt-oss-120b',
+    'groq|qwen/qwen3.8-27b',
+    'gemini|gemini-3.8-flash',
+    'openrouter|openrouter/free',
+    'gemini|gemini-4-hydrogen',
+    'nvidia|nvidia/nemotron-3.5-bolt-e4b',
+    'nvidia|mistral-large-4',
+  ],
+  complex: [
+    'gemini|gemini-4-hydrogen',
+    'nvidia|nvidia/nemotron-3.5-bolt-e4b',
+    'nvidia|mistral-large-4',
+    'gemini|gemini-3.8-flash',
+    'groq|gpt-oss-120b',
+    'groq|qwen/qwen3.8-27b',
+    'openrouter|openrouter/free',
+  ],
+});
+
+export function selectModel({ capabilities, env, tier } = {}) {
   validateCapabilities(capabilities);
 
   const models = listModels(); // deep copies: safe to read, cannot mutate registry
@@ -120,9 +141,17 @@ export function selectModel({ capabilities, env } = {}) {
   // ---- Deterministic ranking --------------------------------------------
   // Verified models first, then registry (insertion) order as a stable tiebreaker.
   // `eligible` is a fresh array from .filter(), so sorting is safe.
+  const tierList = typeof tier === 'string' ? TIER_PRIORITY[tier] : null;
   eligible.sort((a, b) => {
-    if (a.verified === b.verified) return 0;
-    return a.verified ? -1 : 1;
+    if (a.verified !== b.verified) return a.verified ? -1 : 1;
+    if (tierList) {
+      const idxA = tierList.indexOf(`${a.provider}|${a.modelId}`);
+      const idxB = tierList.indexOf(`${b.provider}|${b.modelId}`);
+      const rankA = idxA === -1 ? 999 : idxA;
+      const rankB = idxB === -1 ? 999 : idxB;
+      if (rankA !== rankB) return rankA - rankB;
+    }
+    return 0;
   });
 
   const selected = eligible[0];

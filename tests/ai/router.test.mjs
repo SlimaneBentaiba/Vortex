@@ -227,3 +227,17 @@ test('selectModel result objects are independent copies', () => {
   assert.notStrictEqual(a, b);
   assert.notStrictEqual(a.considered, b.considered);
 });
+
+test('tier=fast prioritizes Groq fast model first when configured', () => {
+  const result = selectModel({ capabilities: ['text'], env: FULL_ENV, tier: 'fast' });
+  assert.equal(result.ok, true);
+  assert.equal(result.selection.provider, 'groq');
+  assert.equal(result.selection.modelId, 'gpt-oss-120b');
+});
+
+test('tier=complex prioritizes Gemini 4 Hydrogen first when configured', () => {
+  const result = selectModel({ capabilities: ['text'], env: FULL_ENV, tier: 'complex' });
+  assert.equal(result.ok, true);
+  assert.equal(result.selection.provider, 'gemini');
+  assert.equal(result.selection.modelId, 'gemini-4-hydrogen');
+});

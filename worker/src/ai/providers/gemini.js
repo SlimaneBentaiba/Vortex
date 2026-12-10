@@ -47,6 +47,7 @@ function buildRequestBody(request) {
   const generationConfig = {};
   if (typeof request.options?.maxTokens === 'number') generationConfig.maxOutputTokens = request.options.maxTokens;
   if (typeof request.options?.temperature === 'number') generationConfig.temperature = request.options.temperature;
+  if (typeof request.options?.thinkingLevel === 'string') generationConfig.thinkingConfig = { thinkingLevel: request.options.thinkingLevel };
 
   return { contents, ...(Object.keys(generationConfig).length > 0 ? { generationConfig } : {}) };
 }

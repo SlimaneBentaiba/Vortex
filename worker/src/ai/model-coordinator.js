@@ -43,6 +43,7 @@ function buildAiRequest({ model, messages, options = {}, requestId } = {}) {
       maxTokens: typeof options.maxTokens === 'number' ? options.maxTokens : DEFAULT_MAX_TOKENS,
       temperature: typeof options.temperature === 'number' ? options.temperature : DEFAULT_TEMPERATURE,
       stream: false,
+      ...(typeof options.thinkingLevel === 'string' ? { thinkingLevel: options.thinkingLevel } : {}),
       requestId,
     },
   };
@@ -59,7 +60,7 @@ function buildAiRequest({ model, messages, options = {}, requestId } = {}) {
  * @param {string} [params.requestId] - Request ID for tracing.
  * @returns {object} Validated ModelResult or unavailability result.
  */
-export async function coordinateModel({ capabilities, env, messages, options, requestId } = {}) {
+export async function coordinateModel({ capabilities, env, messages, options, requestId, tier } = {}) {
   if (!capabilities || !Array.isArray(capabilities) || capabilities.length === 0) {
     return {
       ok: false,
@@ -75,7 +76,7 @@ export async function coordinateModel({ capabilities, env, messages, options, re
   // Step 1: Select a model through the existing Router.
   let selection;
   try {
-    selection = selectModel({ capabilities, env });
+    selection = selectModel({ capabilities, env, tier });
   } catch (error) {
     return {
       ok: false,
@@ -299,8 +300,9 @@ export async function analyzeIntent({ message, env, requestId } = {}) {
     capabilities: ['text'],
     env,
     messages,
-    options: { maxTokens: 2048, temperature: 0.3 },
+    options: { maxTokens: 1024, temperature: 0.2, thinkingLevel: 'low' },
     requestId,
+    tier: 'fast',
   });
 
   if (!result.ok) {

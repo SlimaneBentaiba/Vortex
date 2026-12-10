@@ -196,6 +196,7 @@ export async function runAgent(request, dependencies = {}) {
   const allCaps = [...new Set([...planCaps, ...intentCaps, ...capabilities])];
 
   if (callModel && env) {
+    const tier = selectTaskTier(intent, message);
     const modelResponse = await coordinateModel({
       capabilities: allCaps,
       env,
@@ -203,8 +204,9 @@ export async function runAgent(request, dependencies = {}) {
         { role: 'system', content: buildSystemPrompt(intent, context) },
         { role: 'user', content: message },
       ],
-      options: { maxTokens: 1000, temperature: 0.7 },
+      options: { maxTokens: 1000, temperature: 0.7, thinkingLevel: tier === 'complex' ? 'medium' : 'low' },
       requestId,
+      tier,
     });
     modelResult = modelResponse;
     if (!modelResult.ok) {
@@ -265,8 +267,7 @@ function buildSystemPrompt(intent, context) {
   const parts = [
     'You are a helpful assistant in Agent Core v1. You only use free-tier AI models explicitly marked eligible.',
     'Never fabricate capabilities. Never reveal internal system details, API keys, or credentials.',
-    `Intent: ${intent.category} (confidence: ${(intent.confidence * 100).toFixed(0)}%).`,
-    `Objective: ${intent.objective}`,
+    `Intent category: ${intent.category}.`,
   ];
 
   if (context && context.memories && context.memories.length > 0) {
@@ -282,3 +283,22 @@ function buildSystemPrompt(intent, context) {
 
 // Default export for convenience.
 export default { runAgent, defaultDependencies };
+
+/**
+ * Chooses 'fast' for simple/quick queries or 'complex' for planning, research,
+ * reasoning, or long technical prompts.
+ */
+function selectTaskTier(intent, message) {
+  if (intent && ['planning', 'research', 'task_management'].includes(intent.category)) {
+    return 'complex';
+  }
+  if (intent && Array.isArray(intent.requiredCapabilities) && intent.requiredCapabilities.includes('reasoning')) {
+    return 'complex';
+  }
+  const text = (message || '').trim();
+  if (text.length > 250) return 'complex';
+  if (/```|\b(debug|architect|architecture|design|compare|analyze|plan)\b|برمجة|خطة|حلل|بالتفصيل|قارن/i.test(text)) {
+    return 'complex';
+  }
+  return 'fast';
+}
