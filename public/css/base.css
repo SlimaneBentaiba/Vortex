@@ -3,19 +3,19 @@
    System fonts only: free, fast, no external requests, works offline. */
 
 :root {
-  color-scheme: light dark;
+  color-scheme: dark;
 
-  /* Light theme */
-  --paper: #edf0f5;         /* app background */
-  --surface: #ffffff;       /* sidebar, composer, notices */
-  --ink: #172033;           /* primary text */
-  --ink-soft: #4a5568;      /* secondary text (6.8:1 on paper) */
-  --line: #cfd6e2;          /* borders and dividers */
-  --current: #0b6e78;       /* brand accent (white text 5.8:1) */
-  --on-current: #ffffff;
-  --eddy: #b7791f;          /* notices: attention without alarm */
-  --ok: #1f7a4d;
-  --warn: #a85b00;
+  /* AMOLED Black + White theme (ChatGPT-inspired) */
+  --paper: #000000;         /* pure AMOLED black background */
+  --surface: #171717;       /* composer, cards, hover */
+  --ink: #ffffff;           /* crisp white text */
+  --ink-soft: #8e8ea0;      /* muted secondary text */
+  --line: rgba(255, 255, 255, 0.12);
+  --current: #ffffff;       /* clean white accent */
+  --on-current: #000000;
+  --eddy: #e0a83c;
+  --ok: #10a37f;
+  --warn: #f0a24b;
 
   --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI Variable Text",
           "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -29,15 +29,15 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --paper: #0f141e;
-    --surface: #171e2c;
-    --ink: #e8ecf4;
-    --ink-soft: #a3aec2;
-    --line: #2b3548;
-    --current: #4fc3cc;
-    --on-current: #0a1a1d;
+    --paper: #000000;
+    --surface: #171717;
+    --ink: #ffffff;
+    --ink-soft: #8e8ea0;
+    --line: rgba(255, 255, 255, 0.12);
+    --current: #ffffff;
+    --on-current: #000000;
     --eddy: #e0a83c;
-    --ok: #5fcf95;
+    --ok: #10a37f;
     --warn: #f0a24b;
   }
 }

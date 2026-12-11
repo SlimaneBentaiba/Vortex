@@ -13,10 +13,10 @@
     Firebase milestone will need extra hosts; they are NOT allowed yet.
   -->
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'self'; script-src 'self' https://www.gstatic.com https://apis.google.com; style-src 'self'; img-src 'self' data:; connect-src 'self' http://localhost:8787 https://vortex-worker.slimaneprs1.workers.dev https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://vortex-b335c.firebaseapp.com; manifest-src 'self'; frame-src 'self' https://vortex-b335c.firebaseapp.com https://accounts.google.com; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+        content="default-src 'self'; script-src 'self' https://www.gstatic.com https://apis.google.com; style-src 'self'; img-src 'self' data:; connect-src 'self' http://localhost:8787 https://vortex-worker.slimaneprs1.workers.dev https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://vortex-b335c.firebaseapp.com; frame-src 'self' https://vortex-b335c.firebaseapp.com https://accounts.google.com; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 
   <meta name="theme-color" content="#EDF0F5" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0F141E" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/icon-180.png">
@@ -68,7 +68,7 @@
             Sign in with Google
           </button>
           <div id="signed-in-view" class="auth-hidden">
-            <p class="account" id="account-email"></p>
+            <p class="account visually-hidden" id="account-email"></p>
             <button class="nav__item nav__item--action" id="sign-out-button" type="button">
               <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M17 3l-5 5 5 5V1H1v2h2v14h2V8h10v12h2V8h2V5z"/></svg>
               Sign out
@@ -106,18 +106,14 @@
                 <path pathLength="1" d="M47.5 45.7 L47.5 44.7 L47.7 43.8 L48.1 43.0 L48.6 42.2 L49.3 41.5 L50.0 40.9 L50.8 40.4 L51.8 39.9 L52.8 39.6 L53.9 39.3 L55.0 39.2 L56.2 39.3 L57.4 39.4 L58.6 39.7 L59.9 40.1 L61.1 40.7 L62.2 41.4 L63.4 42.3 L64.4 43.3 L65.4 44.4 L66.3 45.6 L67.1 47.0 L67.8 48.4 L68.3 50.0 L68.7 51.6 L69.0 53.3 L69.1 55.1 L69.0 56.9 L68.7 58.7 L68.3 60.6 L67.7 62.4 L66.9 64.2 L65.9 65.9 L64.7 67.6 L63.4 69.1 L61.9 70.6 L60.3 72.0 L58.4 73.2 L56.5 74.3 L54.4 75.2 L52.3 75.9 L50.0 76.5 L47.7 76.8 L45.3 76.9 L42.8 76.8 L40.4 76.5 L37.9 75.9 L35.5 75.1 L33.1 74.1 L30.8 72.9 L28.6 71.4 L26.5 69.7 L24.5 67.9 L22.7 65.8 L21.0 63.5 L19.6 61.1 L18.3 58.5 L17.3 55.8 L16.5 52.9 L16.0 50.0 L15.7 47.0 L15.7 43.9 L15.9 40.9 L16.5 37.8 L17.3 34.7 L18.4 31.8 L19.8 28.8 L21.4 26.0 L23.3 23.3 L25.5 20.8 L27.9 18.4 L30.5 16.3 L33.4 14.4 L36.4 12.7 L39.6 11.3 L43.0 10.1 L46.4 9.2 L50.0 8.7 L53.6 8.5 L57.3 8.5 L61.0 9.0 L64.7 9.7 L68.3 10.8 L71.8 12.2 L75.3 13.9 L78.6 16.0 L81.7 18.3 L84.6 20.9 L87.4 23.8 L89.8 27.0" opacity=".38"/>
               </g>
             </svg>
-            <h2 class="empty__title" id="empty-title">VORTEX is ready</h2>
-            <p class="empty__text">
-              Sign in with Google to chat with Agent Core v1. Saved chats and Life Tracker
-              integration are planned for the next phase.
-            </p>
+            <h2 class="empty__title" id="empty-title">Ready when you are.</h2>
           </section>
         </div>
 
         <form class="composer" id="composer" autocomplete="off">
           <label class="visually-hidden" for="message-input">Message</label>
           <textarea class="composer__input" id="message-input" name="message" rows="1"
-                    placeholder="Type a message" aria-describedby="composer-hint"></textarea>
+                    placeholder="Ask anything" aria-describedby="composer-hint"></textarea>
 
           <!-- Placeholder only: aria-disabled keeps it focusable so its status can be announced. -->
           <button class="icon-button composer__mic" id="mic-button" type="button"
@@ -131,7 +127,7 @@
           <button class="send-button" id="send-button" type="submit" disabled>Send</button>
         </form>
 
-        <p class="composer__hint" id="composer-hint" role="status">Enter sends. Shift+Enter adds a new line.</p>
+        <p class="composer__hint visually-hidden" id="composer-hint" role="status"></p>
       </main>
     </div>
   </div>
