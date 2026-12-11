@@ -9,8 +9,16 @@ const WIDE = '(min-width: 52rem)';
  */
 export function initSidebar({ sidebar, scrim, openButton, closeButton, mainRegion }) {
   const wide = window.matchMedia(WIDE);
+  const app = sidebar.closest('.app');
 
   function setOpen(open) {
+    if (wide.matches) {
+      if (app) app.classList.toggle('is-sidebar-collapsed', !open);
+      scrim.hidden = true;
+      mainRegion.inert = false;
+      openButton.setAttribute('aria-expanded', String(open));
+      return;
+    }
     sidebar.classList.toggle('is-open', open);
     scrim.hidden = !open;
     openButton.setAttribute('aria-expanded', String(open));
@@ -20,7 +28,7 @@ export function initSidebar({ sidebar, scrim, openButton, closeButton, mainRegio
 
   function open() {
     setOpen(true);
-    closeButton.focus();
+    if (!wide.matches) closeButton.focus();
   }
 
   function close({ restoreFocus = true } = {}) {

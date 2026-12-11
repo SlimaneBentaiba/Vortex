@@ -7,7 +7,7 @@
 
   /* AMOLED Black + White theme (ChatGPT-inspired) */
   --paper: #000000;         /* pure AMOLED black background */
-  --surface: #171717;       /* composer, cards, hover */
+  --surface: #000000;       /* composer, cards, hover */
   --ink: #ffffff;           /* crisp white text */
   --ink-soft: #8e8ea0;      /* muted secondary text */
   --line: rgba(255, 255, 255, 0.12);
@@ -30,7 +30,7 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --paper: #000000;
-    --surface: #171717;
+    --surface: #000000;
     --ink: #ffffff;
     --ink-soft: #8e8ea0;
     --line: rgba(255, 255, 255, 0.12);

@@ -61,9 +61,15 @@
   font-weight: 600;
 }
 
-/* ---------- Wide screens: persistent sidebar ---------- */
+/* ---------- Wide screens: persistent collapsible sidebar ---------- */
 @media (min-width: 52rem) {
-  .app { grid-template-columns: var(--sidebar-width) 1fr; }
+  .app {
+    grid-template-columns: var(--sidebar-width) 1fr;
+    transition: grid-template-columns 0.2s ease;
+  }
+  .app.is-sidebar-collapsed {
+    grid-template-columns: 0 1fr;
+  }
 
   .sidebar {
     position: static;
@@ -71,12 +77,21 @@
     transform: none;
     visibility: visible;
     transition: none;
+    background: #000000;
+  }
+  .app.is-sidebar-collapsed .sidebar {
+    width: 0;
+    min-width: 0;
+    padding: 0;
+    overflow: hidden;
+    border-right: 0;
+    visibility: hidden;
   }
 
   .scrim { display: none; }
-  /* Two-class selectors so these beat .icon-button's display (components.css). */
-  .topbar .topbar__menu,
-  .sidebar .sidebar__close { display: none; }
+  .topbar .topbar__menu { display: none; }
+  .app.is-sidebar-collapsed .topbar .topbar__menu { display: inline-flex; }
+  .sidebar .sidebar__close { display: inline-flex; }
 
   .topbar { padding-top: 0.5rem; padding-inline: 1.5rem; }
 }
