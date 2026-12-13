@@ -8,6 +8,7 @@ import {
   selectModel,
   PROVIDER_SECRET_ENV,
 } from './router.js';
+import { getModel, CAPABILITY_SUPPORTED } from './registry.js';
 import { createAdapter } from './index.js';
 import {
   AiProviderError,
@@ -29,6 +30,34 @@ import {
 
 const DEFAULT_MAX_TOKENS = 1000;
 const DEFAULT_TEMPERATURE = 0.7;
+
+// Capabilities that improve quality but must never make a request fail.
+const PREFERENCE_CAPABILITIES = new Set(['reasoning']);
+
+/**
+ * Splits requested capabilities into hard requirements and preferences.
+ * At least one hard requirement is always kept so the router can select.
+ * @param {string[]} capabilities
+ * @returns {{ required: string[], preferred: string[] }}
+ */
+function splitCapabilities(capabilities) {
+  const required = [];
+  const preferred = [];
+  for (const capability of capabilities) {
+    if (PREFERENCE_CAPABILITIES.has(capability)) {
+      preferred.push(capability);
+    } else {
+      required.push(capability);
+    }
+  }
+  return { required: required.length > 0 ? required : ['text'], preferred };
+}
+
+/** True when the registry marks the candidate as supporting the capability. */
+function supportsCapability(candidate, capability) {
+  const model = getModel(candidate.provider, candidate.modelId);
+  return model?.capabilities?.[capability]?.state === CAPABILITY_SUPPORTED;
+}
 
 /**
  * Builds a normalized AiRequest for the provider adapter.
@@ -73,10 +102,12 @@ export async function coordinateModel({ capabilities, env, messages, options, re
     };
   }
 
-  // Step 1: Select a model through the existing Router.
+  // Step 1: Select a model through the existing Router. Preference-only
+  // capabilities are removed so they cannot cause a no-eligible-model result.
+  const { required, preferred } = splitCapabilities(capabilities);
   let selection;
   try {
-    selection = selectModel({ capabilities, env, tier });
+    selection = selectModel({ capabilities: required, env, tier });
   } catch (error) {
     return {
       ok: false,
@@ -109,7 +140,23 @@ export async function coordinateModel({ capabilities, env, messages, options, re
   const MAX_FALLBACK_ATTEMPTS = 3;
   const TOTAL_BUDGET_MS = 25_000;
   const startedAt = Date.now();
-  const candidates = [selection.selection, ...(selection.alternatives || [])];
+  let candidates = [selection.selection, ...(selection.alternatives || [])];
+
+  // Prefer candidates that support preference-only capabilities, keeping the
+  // router's order within each group. Missing support is never a failure.
+  if (preferred.length > 0) {
+    const preferredCandidates = [];
+    const otherCandidates = [];
+    for (const candidate of candidates) {
+      if (preferred.every((capability) => supportsCapability(candidate, capability))) {
+        preferredCandidates.push(candidate);
+      } else {
+        otherCandidates.push(candidate);
+      }
+    }
+    candidates = [...preferredCandidates, ...otherCandidates];
+  }
+
   const failedProviders = new Set();
   let attempts = 0;
   let lastFailure = null;
