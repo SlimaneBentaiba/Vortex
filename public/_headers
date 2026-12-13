@@ -1,0 +1,10 @@
+# Cloudflare Pages response headers (ignored by the local dev server).
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), geolocation=(), payment=()
+  Content-Security-Policy: frame-ancestors 'none'
+
+# The service worker must always be revalidated so updates are picked up.
+/sw.js
+  Cache-Control: no-cache

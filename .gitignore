@@ -1,0 +1,26 @@
+# Dependencies
+node_modules/
+
+# Secrets - NEVER commit these
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+*.pem
+*.key
+service-account*.json
+firebase-adminsdk*.json
+
+# Cloudflare / Wrangler local state
+.wrangler/
+.mf/
+
+# Logs, OS and editor files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
