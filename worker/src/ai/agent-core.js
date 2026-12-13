@@ -143,6 +143,10 @@ export async function runAgent(request, dependencies = {}) {
       context = emptyContext();
     }
   } catch (error) {
+    const contextErrorCode = error && typeof error.code === 'string' && error.code
+      ? error.code
+      : AGENT_ERROR_CODES.CONTEXT_FAILURE;
+    console.error('Agent context retrieval failed:', contextErrorCode);
     errors.push({
       code: AGENT_ERROR_CODES.CONTEXT_FAILURE,
       message: error.message || 'Context retrieval failed.',
@@ -217,6 +221,13 @@ export async function runAgent(request, dependencies = {}) {
   }
 
   // ---- 7. Response synthesis ----
+  // Context failures are non-fatal: the model answer must still be returned.
+  const contextErrors = errors.filter(
+    (e) => e.code === AGENT_ERROR_CODES.CONTEXT_FAILURE
+  );
+  const synthesisErrors = errors.filter(
+    (e) => e.code !== AGENT_ERROR_CODES.CONTEXT_FAILURE
+  );
   let result;
   try {
     result = synthesizeResponse({
@@ -226,7 +237,7 @@ export async function runAgent(request, dependencies = {}) {
       plan,
       modelResult,
       toolRequests,
-      errors,
+      errors: synthesisErrors,
     });
   } catch (error) {
     return validateAgentResult({
@@ -246,6 +257,10 @@ export async function runAgent(request, dependencies = {}) {
         retryable: false,
       }],
     });
+  }
+
+  if (contextErrors.length > 0) {
+    result.errors = [...result.errors, ...contextErrors];
   }
 
   return result;

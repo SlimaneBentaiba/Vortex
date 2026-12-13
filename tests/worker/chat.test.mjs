@@ -315,6 +315,59 @@ test('different authenticated users get isolated responses', async () => {
   assert.notEqual(body1.requestId, body2.requestId);
 });
 
+// ---- Context failure resilience ----
+
+test('context retrieval failure does not turn a successful model answer into 500 (R0 task 3)', async () => {
+  const token = await sign();
+  const modelAnswer = 'This is the model answer without memory context.';
+  const failingDb = {
+    prepare() {
+      return {
+        bind() {
+          return {
+            async all() { throw new Error('memory database is down'); },
+            async first() { throw new Error('memory database is down'); },
+          };
+        },
+      };
+    },
+    async batch() { return []; },
+  };
+
+  globalThis.fetch = async (url) => {
+    const href = String(url);
+    if (href.includes('securetoken@system.gserviceaccount.com')) {
+      return new Response(JSON.stringify({ keys: jwksKeys }), {
+        status: 200,
+        headers: { 'Cache-Control': 'public, max-age=21600' },
+      });
+    }
+    if (href.includes('generativelanguage.googleapis.com')) {
+      return new Response(JSON.stringify({
+        candidates: [{
+          content: { parts: [{ text: modelAnswer }] },
+          finishReason: 'STOP',
+        }],
+        usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 8, totalTokenCount: 18 },
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    throw new Error(`unexpected outbound fetch: ${href}`);
+  };
+
+  const res = await call(token, {
+    env: { ...ENV, DB: failingDb, GEMINI_API_KEY: 'test-gemini-key' },
+    body: JSON.stringify({ message: 'What do you remember about me?' }),
+  });
+
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.status, 'completed');
+  assert.equal(body.ok, true);
+  assert.equal(body.response, modelAnswer);
+  assert.ok(body.errors.some((e) => e.code === 'context_failure'));
+  assert.doesNotMatch(JSON.stringify(body), /memory database is down/);
+});
+
 // ---- Sensitive / restricted memory protection ----
 
 test('context retrieval does not expose restricted or sensitive memories to the model', async () => {
