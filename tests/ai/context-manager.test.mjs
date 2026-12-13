@@ -58,6 +58,22 @@ test('retrieveContext maps memory records to agent-safe views', async () => {
   assert.equal(result.restrictedExcluded, false);
 });
 
+test('retrieveContext keeps memories in the real agent view shape (no status)', async () => {
+  const items = [
+    {
+      id: 'm1', type: 'note', key: 'k1', title: 'T', content: 'C', data: {},
+      tags: [], trust: 'confirmed', source: 'user_stated', confidence: 1,
+      sensitivity: 'normal', observedAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z', version: 1,
+    },
+  ];
+  const svc = makeMemoryService(items);
+  const result = await retrieveContext({ memoryService: svc, actor: ACTOR_AGENT, query: 'hello', nowIso: '2026-01-01T00:00:00Z' });
+  assert.equal(result.totalRetrieved, 1);
+  assert.equal(result.memories[0].id, 'm1');
+  assert.equal(result.memories[0].trust, 'confirmed');
+});
+
 test('retrieveContext passes query to memory service', async () => {
   let receivedFilter = null;
   const svc = {
@@ -134,6 +150,10 @@ test('isMemoryVisibleInContext includes normal for users', () => {
   assert.equal(isMemoryVisibleInContext({ sensitivity: 'normal', status: 'active', trust: 'confirmed' }, 'user'), true);
 });
 
+test('isMemoryVisibleInContext includes normal agent-view memory without status', () => {
+  assert.equal(isMemoryVisibleInContext({ sensitivity: 'normal', trust: 'confirmed' }, 'agent'), true);
+});
+
 // ---- Security tests ----
 
 test('retrieveContext excludes restricted memory returned by malicious mock', async () => {
@@ -169,10 +189,10 @@ test('retrieveContext excludes sensitive memory when allowSensitive is false', a
 test('retrieveContext excludes sensitive memory when unconfirmed even with allowSensitive', async () => {
   const items = [
     {
-      id: 'm1', type: 'note', key: 'k1', title: 'Sensitive', content: 'Private data',
-      tags: [], sensitivity: 'sensitive', source: 'ai_inferred', confidence: 0.5,
-      verification: 'unverified', updatedAt: '2026-01-01T00:00:00Z', version: 1,
-      status: 'active',
+      id: 'm1', type: 'note', key: 'k1', title: 'Sensitive', content: 'Private data', data: {},
+      tags: [], trust: 'unverified', source: 'ai_inferred', confidence: 0.5,
+      sensitivity: 'sensitive', observedAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z', version: 1,
     },
   ];
   const svc = makeMemoryService(items);
@@ -184,10 +204,10 @@ test('retrieveContext excludes sensitive memory when unconfirmed even with allow
 test('retrieveContext includes sensitive memory when allowSensitive is true and confirmed', async () => {
   const items = [
     {
-      id: 'm1', type: 'note', key: 'k1', title: 'Sensitive', content: 'Private data',
-      tags: [], sensitivity: 'sensitive', source: 'user_stated', confidence: 1,
-      verification: 'confirmed', updatedAt: '2026-01-01T00:00:00Z', version: 1,
-      status: 'active',
+      id: 'm1', type: 'note', key: 'k1', title: 'Sensitive', content: 'Private data', data: {},
+      tags: [], trust: 'confirmed', source: 'user_stated', confidence: 1,
+      sensitivity: 'sensitive', observedAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z', version: 1,
     },
   ];
   const svc = makeMemoryService(items);

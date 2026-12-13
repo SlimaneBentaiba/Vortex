@@ -89,10 +89,11 @@ export async function retrieveContext({ memoryService, actor, query, nowIso } = 
 
     const filteredItems = (result.items || []).filter((rec) => {
       if (rec.sensitivity === 'restricted') return false;
+      if (rec.trust === 'disputed') return false;
       if (rec.sensitivity === 'sensitive') {
-        return allowSensitive && rec.verification === 'confirmed';
+        return allowSensitive && rec.trust === 'confirmed';
       }
-      return rec.status === 'active' || rec.status === 'pending_confirmation';
+      return true;
     });
 
     // Map to agent-safe views using agentView-equivalent fields only.
@@ -158,8 +159,9 @@ export function emptyContext() {
  */
 export function isMemoryVisibleInContext(memory, actorKind, allowSensitive = false) {
   if (memory.sensitivity === 'restricted') return false;
+  if (memory.trust === 'disputed') return false;
   if (actorKind === 'agent' && memory.sensitivity === 'sensitive') {
     return allowSensitive && memory.trust === 'confirmed';
   }
-  return memory.status === 'active' || memory.status === 'pending_confirmation';
+  return true;
 }
