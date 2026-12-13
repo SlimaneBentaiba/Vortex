@@ -159,8 +159,9 @@ test('uid and email come from the token, never from the request body', async () 
     body: JSON.stringify({ message: 'Hello', userId: 'spoofed-user-id' }),
   });
   const body = await res.json();
+  assert.equal(res.status, 503);
   assert.equal(body.ok, false);
-  assert.equal(body.status, 'clarification_needed');
+  assert.equal(body.status, 'unavailable');
   // The response should not contain the spoofed userId
   assert.doesNotMatch(JSON.stringify(body), /spoofed-user-id/);
 });
@@ -227,13 +228,13 @@ test('oversized message (> 4000 chars) -> 400', async () => {
   await assertRejected(res, 400, 'invalid_input');
 });
 
-test('message exactly 4000 chars -> 200 (clarification, no keyword match)', async () => {
+test('message exactly 4000 chars -> 503 unavailable (no keyword match, no model key)', async () => {
   const token = await sign();
   const res = await call(token, { body: JSON.stringify({ message: 'a'.repeat(4000) }) });
-  assert.equal(res.status, 200);
+  assert.equal(res.status, 503);
   const body = await res.json();
   assert.equal(body.ok, false);
-  assert.equal(body.status, 'clarification_needed');
+  assert.equal(body.status, 'unavailable');
 });
 
 // ---- Content type ----
@@ -266,8 +267,9 @@ test('userId supplied in body is ignored — authenticated uid is used', async (
     body: JSON.stringify({ message: 'Hello', userId: 'attacker-uid' }),
   });
   const body = await res.json();
+  assert.equal(res.status, 503);
   assert.equal(body.ok, false);
-  assert.equal(body.status, 'clarification_needed');
+  assert.equal(body.status, 'unavailable');
   assert.doesNotMatch(JSON.stringify(body), /attacker-uid/);
 });
 
@@ -276,9 +278,10 @@ test('conversationId supplied in body is accepted', async () => {
   const res = await call(token, {
     body: JSON.stringify({ message: 'Hello', conversationId: 'conv-123' }),
   });
-  assert.equal(res.status, 200);
+  assert.equal(res.status, 503);
   const body = await res.json();
   assert.equal(body.ok, false);
+  assert.equal(body.status, 'unavailable');
 });
 
 // ---- Safe error responses ----
@@ -308,8 +311,8 @@ test('different authenticated users get isolated responses', async () => {
   const token2 = await sign({ payload: { sub: 'uid-user-2', email: 'owner@example.com' } });
   const res1 = await call(token1, { body: JSON.stringify({ message: 'Hello' }), ip: '10.0.0.1' });
   const res2 = await call(token2, { body: JSON.stringify({ message: 'Hello' }), ip: '10.0.0.2' });
-  assert.equal(res1.status, 200);
-  assert.equal(res2.status, 200);
+  assert.equal(res1.status, 503);
+  assert.equal(res2.status, 503);
   const body1 = await res1.json();
   const body2 = await res2.json();
   assert.notEqual(body1.requestId, body2.requestId);
