@@ -119,7 +119,22 @@ export async function sendChat(message) {
     }
     if (response.status === 401) return { ok: false, error: 'unauthorized' };
     if (response.status === 403) return { ok: false, error: 'forbidden' };
-    if (response.status === 503) return { ok: false, error: 'unavailable', status: 'unavailable' };
+    if (response.status === 503) {
+      let body = null;
+      try {
+        body = await response.json();
+      } catch {
+        body = null;
+      }
+      return {
+        ok: false,
+        error: typeof body?.error === 'string' ? body.error : 'unavailable',
+        status: 'unavailable',
+        ...(body?.requestId ? { requestId: body.requestId } : {}),
+        ...(typeof body?.response === 'string' ? { response: body.response } : {}),
+        ...(Array.isArray(body?.errors) ? { errors: body.errors } : {}),
+      };
+    }
     if (response.status === 400) return { ok: false, error: 'invalid_input' };
     return { ok: false, error: `HTTP ${response.status}` };
   } catch (error) {

@@ -11,8 +11,58 @@ import { json, readJsonBody } from '../lib/http.js';
 import { requireAuth, __setActorIdentity } from '../lib/auth.js';
 import { runAgent } from '../ai/agent-core.js';
 import { AGENT_STATUS, AGENT_ERROR_CODES } from '../ai/contracts.js';
+import { selectModel, PROVIDER_SECRET_ENV } from '../ai/router.js';
 
 const MAX_MESSAGE_LENGTH = 4000;
+
+const PROVIDER_FAILURE_CODES = new Set([
+  AGENT_ERROR_CODES.PROVIDER_TIMEOUT,
+  AGENT_ERROR_CODES.PROVIDER_UNAVAILABLE,
+  AGENT_ERROR_CODES.INVALID_PROVIDER_RESPONSE,
+  AGENT_ERROR_CODES.INVALID_MODEL_OUTPUT,
+]);
+
+function hasConfiguredProviderKey(env) {
+  return Object.values(PROVIDER_SECRET_ENV).some((name) => {
+    const value = env?.[name];
+    return typeof value === 'string' && value.trim().length > 0;
+  });
+}
+
+/**
+ * Maps an unavailable Agent Core result to a stable public error code.
+ * Messages are inspected only for the safe provider rate-limit marker; user
+ * content and provider response bodies are never involved.
+ * @param {object} result - AgentResult.
+ * @param {object} env - Worker environment.
+ * @returns {string|null} Stable error code, or null when unknown.
+ */
+export function classifyModelFailure(result, env) {
+  const errors = Array.isArray(result?.errors) ? result.errors : [];
+
+  if (errors.some((error) => /rate.?limit/i.test(error?.message || ''))) {
+    return 'rate_limited';
+  }
+  if (errors.some((error) => PROVIDER_FAILURE_CODES.has(error?.code))) {
+    return 'providers_failed';
+  }
+  if (errors.some((error) => error?.code === AGENT_ERROR_CODES.NO_ELIGIBLE_MODEL)) {
+    return hasConfiguredProviderKey(env) ? 'no_capable_model' : 'no_key';
+  }
+  return null;
+}
+
+function logModelFailure(code, env, status) {
+  let provider = 'none';
+  try {
+    const selection = selectModel({ capabilities: ['text'], env });
+    if (selection.ok) provider = selection.selection.provider;
+  } catch {
+    provider = 'none';
+  }
+  // Never log user content, provider response bodies, or credentials.
+  console.error('Chat model unavailable:', { code, provider, status });
+}
 
 function getService(env) {
   if (!env || !env.DB) return null;
@@ -105,14 +155,21 @@ export async function handleChat(request, env) {
 
   // ---- Map AgentResult to API response ----
   let httpStatus = 200;
-  if (result.status === AGENT_STATUS.UNAVAILABLE) httpStatus = 503;
-  else if (result.status === AGENT_STATUS.ERROR) httpStatus = 500;
+  let stableError = null;
+  if (result.status === AGENT_STATUS.UNAVAILABLE) {
+    httpStatus = 503;
+    stableError = classifyModelFailure(result, env);
+    if (stableError) logModelFailure(stableError, env, httpStatus);
+  } else if (result.status === AGENT_STATUS.ERROR) {
+    httpStatus = 500;
+  }
 
   return json({
     ok: result.ok,
     requestId: result.requestId,
     status: result.status,
     response: result.response || null,
+    ...(stableError ? { error: stableError } : {}),
     ...(result.modelResult
       ? {
           model: {

@@ -61,6 +61,14 @@ const composer = initComposer({
           message = 'Your session has expired. Please sign in again.';
         } else if (result.error === 'forbidden') {
           message = 'This account is not authorized to use VORTEX.';
+        } else if (result.error === 'no_key') {
+          message = 'The AI provider is not configured. Please contact the owner.';
+        } else if (result.error === 'rate_limited') {
+          message = 'The AI provider is rate-limited right now. Please wait a moment and try again.';
+        } else if (result.error === 'providers_failed') {
+          message = 'The AI providers are temporarily unavailable. Please try again later.';
+        } else if (result.error === 'no_capable_model') {
+          message = 'No available free AI model can handle this request right now. Please try again later.';
         } else if (result.error === 'unavailable') {
           message =
             'No verified free AI model is currently available to process your message. ' +

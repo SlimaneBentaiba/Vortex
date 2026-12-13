@@ -159,6 +159,23 @@ test('clarification responses are rendered as assistant messages, not generic er
   assert.match(main, /chat\.addAssistantMessage\(result\.response\)/);
 });
 
+test('stable model error codes are forwarded and shown with distinct messages', () => {
+  const client = readFileSync(join(ROOT, 'public/js/api/client.js'), 'utf8');
+  const main = readFileSync(join(ROOT, 'public/js/main.js'), 'utf8');
+
+  assert.match(client, /response\.status === 503/);
+  assert.match(client, /body\?\.error|body\.error/);
+
+  for (const code of ['no_key', 'rate_limited', 'providers_failed', 'no_capable_model']) {
+    assert.match(main, new RegExp(`result\\.error === '${code}'`));
+  }
+
+  assert.match(main, /AI provider is not configured/);
+  assert.match(main, /rate-limited/);
+  assert.match(main, /providers are temporarily unavailable/);
+  assert.match(main, /No available free AI model can handle/);
+});
+
 // ---- createChat tests ----
 
 import { createChat } from '../../public/js/ui/chat.js';

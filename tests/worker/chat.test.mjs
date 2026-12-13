@@ -7,6 +7,7 @@ import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import worker from '../../worker/src/index.js';
+import * as chatRoute from '../../worker/src/routes/chat.js';
 import { resetKeyCache } from '../../worker/src/lib/jwt.js';
 import { resetRateLimits } from '../../worker/src/lib/rate-limit.js';
 
@@ -127,7 +128,38 @@ test('authenticated valid chat request returns response with safe fallback', asy
   assert.equal(body.status, 'unavailable');
   assert.ok(body.requestId, 'requestId should be present');
   assert.ok(typeof body.response === 'string' && body.response.length > 0, 'response should be a non-empty string');
-  assert.deepEqual(Object.keys(body).sort(), ['errors', 'ok', 'requestId', 'response', 'status']);
+  assert.equal(body.error, 'no_key');
+  assert.deepEqual(Object.keys(body).sort(), ['error', 'errors', 'ok', 'requestId', 'response', 'status']);
+});
+
+test('model failures map to stable error codes', () => {
+  const noEligible = () => ({
+    errors: [{
+      code: 'no_eligible_model',
+      message: 'No eligible free model supports the requested capabilities.',
+      source: 'model',
+      retryable: false,
+    }],
+  });
+
+  assert.equal(chatRoute.classifyModelFailure(noEligible(), {}), 'no_key');
+  assert.equal(chatRoute.classifyModelFailure(noEligible(), { GEMINI_API_KEY: 'test-key' }), 'no_capable_model');
+  assert.equal(chatRoute.classifyModelFailure({
+    errors: [{
+      code: 'provider_unavailable',
+      message: 'Provider rate limit exceeded.',
+      source: 'model',
+      retryable: true,
+    }],
+  }, { GEMINI_API_KEY: 'test-key' }), 'rate_limited');
+  assert.equal(chatRoute.classifyModelFailure({
+    errors: [{
+      code: 'provider_timeout',
+      message: 'Provider request timed out.',
+      source: 'model',
+      retryable: true,
+    }],
+  }, { GEMINI_API_KEY: 'test-key' }), 'providers_failed');
 });
 
 test('memory-relevant chat passes a valid agent actor to Memory Core (B1)', async () => {
