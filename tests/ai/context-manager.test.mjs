@@ -74,7 +74,7 @@ test('retrieveContext keeps memories in the real agent view shape (no status)', 
   assert.equal(result.memories[0].trust, 'confirmed');
 });
 
-test('retrieveContext passes query to memory service', async () => {
+test('retrieveContext does not pass the message as q and fetches a bounded active set', async () => {
   let receivedFilter = null;
   const svc = {
     async list(actor, filter) {
@@ -83,7 +83,55 @@ test('retrieveContext passes query to memory service', async () => {
     },
   };
   await retrieveContext({ memoryService: svc, actor: ACTOR_AGENT, query: 'find me', nowIso: '2026-01-01T00:00:00Z' });
-  assert.equal(receivedFilter.q, 'find me');
+  assert.equal(receivedFilter.q, undefined);
+  assert.equal(receivedFilter.status, 'active');
+  assert.equal(receivedFilter.includeExpired, false);
+  assert.ok(Number.isInteger(receivedFilter.limit));
+  assert.ok(receivedFilter.limit > 0 && receivedFilter.limit <= 50);
+});
+
+test('retrieveContext ranks memories locally by word overlap', async () => {
+  const items = [
+    { id: 'm-unrelated', title: 'Taxes', content: 'Tax filing notes', tags: [], sensitivity: 'normal', trust: 'confirmed' },
+    { id: 'm-partial', title: 'Coffee', content: 'Coffee is nice', tags: [], sensitivity: 'normal', trust: 'confirmed' },
+    { id: 'm-best', title: 'Morning routine', content: 'Coffee every morning routine', tags: [], sensitivity: 'normal', trust: 'confirmed' },
+  ];
+  const svc = makeMemoryService(items);
+  const result = await retrieveContext({ memoryService: svc, actor: ACTOR_AGENT, query: 'coffee routine', nowIso: '2026-01-01T00:00:00Z' });
+  assert.deepEqual(result.memories.map((m) => m.id), ['m-best', 'm-partial', 'm-unrelated']);
+});
+
+test('retrieveContext normalizes Arabic before local ranking', async () => {
+  const items = [
+    { id: 'm-unrelated', title: 'Taxes', content: 'Tax filing notes', tags: [], sensitivity: 'normal', trust: 'confirmed' },
+    { id: 'm-alef', title: 'أَحْمَد', content: '', tags: [], sensitivity: 'normal', trust: 'confirmed' },
+    { id: 'm-hamza', title: 'إبراهيم', content: '', tags: [], sensitivity: 'normal', trust: 'confirmed' },
+    { id: 'm-madda', title: 'آمنة', content: '', tags: [], sensitivity: 'normal', trust: 'confirmed' },
+    { id: 'm-alef-maqsura', title: 'مصطفى', content: '', tags: [], sensitivity: 'normal', trust: 'confirmed' },
+  ];
+  const svc = makeMemoryService(items);
+  const result = await retrieveContext({
+    memoryService: svc,
+    actor: ACTOR_AGENT,
+    query: 'احمد ابراهيم امنه مصطفي',
+    nowIso: '2026-01-01T00:00:00Z',
+  });
+  assert.deepEqual(result.memories.map((m) => m.id), ['m-alef', 'm-hamza', 'm-madda', 'm-alef-maqsura', 'm-unrelated']);
+});
+
+test('retrieveContext returns at most maxContextMemories after ranking', async () => {
+  const items = Array.from({ length: 12 }, (_, i) => ({
+    id: `m-${i}`,
+    title: i === 11 ? 'Coffee' : `Memory ${i}`,
+    content: '',
+    tags: [],
+    sensitivity: 'normal',
+    trust: 'confirmed',
+  }));
+  const svc = makeMemoryService(items);
+  const result = await retrieveContext({ memoryService: svc, actor: ACTOR_AGENT, query: 'coffee', nowIso: '2026-01-01T00:00:00Z' });
+  assert.equal(result.memories.length, 10);
+  assert.equal(result.memories[0].id, 'm-11');
 });
 
 test('retrieveContext rejects user actor', async () => {

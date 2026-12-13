@@ -14,6 +14,36 @@ import {
 } from './contracts.js';
 
 const CONTEXT_QUERY_LIMIT = REQUEST_LIMITS.maxContextMemories;
+const CONTEXT_FETCH_LIMIT = 50; // Memory Core's maximum list page size.
+
+const ARABIC_DIACRITICS = /[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED]/g;
+
+function normalizeArabic(text) {
+  return String(text)
+    .normalize('NFKC')
+    .replace(ARABIC_DIACRITICS, '')
+    .replace(/[إأآا]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .toLowerCase();
+}
+
+function tokenize(text) {
+  return normalizeArabic(text).match(/[\p{L}\p{N}]+/gu) || [];
+}
+
+function overlapScore(memory, queryTokens) {
+  if (queryTokens.size === 0) return 0;
+  const text = [memory.title, memory.content, memory.key, ...(Array.isArray(memory.tags) ? memory.tags : [])]
+    .filter((value) => typeof value === 'string' && value.length > 0)
+    .join(' ');
+  const memoryTokens = new Set(tokenize(text));
+  let score = 0;
+  for (const token of queryTokens) {
+    if (memoryTokens.has(token)) score += 1;
+  }
+  return score;
+}
 
 /**
  * Retrieves relevant memories from the Memory Core for Agent Core context.
@@ -68,19 +98,18 @@ export async function retrieveContext({ memoryService, actor, query, nowIso } = 
   }
 
   try {
-    // Build a targeted list query using only filter keys accepted by
-    // Memory Core's validateListFilter: status, q, limit.
+    // Fetch a bounded active set; ranking is local so the full message is
+    // never used as a substring query.
     const filter = {
       status: 'active',
-      limit: CONTEXT_QUERY_LIMIT,
+      limit: CONTEXT_FETCH_LIMIT,
       includeExpired: false,
     };
 
-    if (query && typeof query === 'string' && query.trim().length > 0) {
-      filter.q = query.trim();
-    }
-
     const result = await memoryService.list(actor, filter);
+    const queryTokens = new Set(
+      query && typeof query === 'string' ? tokenize(query) : []
+    );
 
     // Defense-in-depth: apply visibility filtering even if a mocked or faulty
     // Memory Service returns records that should have been excluded.
@@ -96,22 +125,27 @@ export async function retrieveContext({ memoryService, actor, query, nowIso } = 
       return true;
     });
 
+    // Rank by normalized word overlap, keeping the original list order for ties.
     // Map to agent-safe views using agentView-equivalent fields only.
     // Never expose owner-only fields or user-view records to the model.
-    const memories = filteredItems.map((rec) => ({
-      id: rec.id,
-      type: rec.type,
-      key: rec.key,
-      title: rec.title,
-      content: rec.content,
-      tags: rec.tags || [],
-      sensitivity: rec.sensitivity,
-      source: rec.source,
-      confidence: rec.confidence,
-      trust: rec.trust ?? rec.verification ?? null,
-      updatedAt: rec.updatedAt,
-      version: rec.version,
-    }));
+    const memories = filteredItems
+      .map((rec, index) => ({ rec, index, score: overlapScore(rec, queryTokens) }))
+      .sort((a, b) => b.score - a.score || a.index - b.index)
+      .slice(0, CONTEXT_QUERY_LIMIT)
+      .map(({ rec }) => ({
+        id: rec.id,
+        type: rec.type,
+        key: rec.key,
+        title: rec.title,
+        content: rec.content,
+        tags: rec.tags || [],
+        sensitivity: rec.sensitivity,
+        source: rec.source,
+        confidence: rec.confidence,
+        trust: rec.trust ?? rec.verification ?? null,
+        updatedAt: rec.updatedAt,
+        version: rec.version,
+      }));
 
     const restrictedExcluded = (result.items || []).some((r) => r.sensitivity === 'restricted');
 
