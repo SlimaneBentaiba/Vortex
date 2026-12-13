@@ -1,7 +1,8 @@
 // Firebase Authentication client — VORTEX milestone: Google Sign-In only.
 // Initializes the Firebase app and Auth, exposes sign-in / sign-out / token helpers.
 // The Worker remains the authoritative authorization layer; this module only
-// obtains ID tokens and reports auth state to the UI.
+// obtains ID tokens and reports signed-in identity to the UI. The UI asks
+// GET /api/me whether that identity is authorized.
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {
@@ -23,10 +24,6 @@ const firebaseConfig = {
   appId: "1:596579433296:web:ccbf0a7374e005ee854a55",
   measurementId: "G-P3K9B4QZ30",
 };
-
-// The only account authorized to use VORTEX. The Worker enforces this via
-// ALLOWED_EMAILS; this frontend check is for UX only.
-export const AUTHORIZED_EMAIL = "slimaneprs1@gmail.com";
 
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
@@ -51,7 +48,7 @@ export async function getCurrentIdToken() {
   return getIdToken(user);
 }
 
-// Subscribe to auth state changes. Callback receives { user, authorized } or null.
+// Subscribe to auth state changes. Callback receives { user, email, uid } or null.
 export function subscribeAuthState(callback) {
   return onAuthStateChanged(auth, (user) => {
     if (!user) {
@@ -60,7 +57,6 @@ export function subscribeAuthState(callback) {
     }
     callback({
       user,
-      authorized: user.email === AUTHORIZED_EMAIL,
       email: user.email ?? null,
       uid: user.uid,
     });
@@ -73,7 +69,6 @@ export function currentAuthState() {
   if (!user) return null;
   return {
     user,
-    authorized: user.email === AUTHORIZED_EMAIL,
     email: user.email ?? null,
     uid: user.uid,
   };

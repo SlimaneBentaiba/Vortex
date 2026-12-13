@@ -10,7 +10,6 @@ import {
   signInWithGoogle,
   signOutUser,
   subscribeAuthState,
-  currentAuthState,
 } from './auth/auth.js';
 
 const $ = (id) => document.getElementById(id);
@@ -134,12 +133,14 @@ const signOutButton = $('sign-out-button');
 const accessDenied = $('access-denied');
 
 let currentAuth = null;
+let accessAuthorized = null; // null = checking, true = allowed, false = denied
 
 function updateAuthUI(state) {
   currentAuth = state;
 
   if (!state) {
     // Not signed in.
+    accessAuthorized = null;
     authStatus.classList.remove('auth-hidden');
     accountText.textContent = 'Not signed in.';
     accountText.classList.remove('auth-hidden');
@@ -156,12 +157,15 @@ function updateAuthUI(state) {
   signedInView.classList.remove('auth-hidden');
   accountEmail.textContent = state.email ?? 'Unknown email';
 
-  if (state.authorized) {
+  if (accessAuthorized === true) {
     accessDenied.classList.add('auth-hidden');
     say(`Signed in as ${state.email}`);
-  } else {
+  } else if (accessAuthorized === false) {
     accessDenied.classList.remove('auth-hidden');
     say('Access denied: this account is not authorized to use VORTEX.');
+  } else {
+    accessDenied.classList.add('auth-hidden');
+    say('Checking access…');
   }
 }
 
@@ -188,27 +192,23 @@ signOutButton.addEventListener('click', async () => {
   }
 });
 
-// Initialize auth state subscription.
-subscribeAuthState(updateAuthUI);
+// Derive authorization from the Worker, never from a hardcoded email.
+async function checkAccess(state) {
+  currentAuth = state;
+  accessAuthorized = null;
+  updateAuthUI(state);
+  if (!state) return;
 
-// Also check current state synchronously (handles page reload).
-const initial = currentAuthState();
-if (initial) updateAuthUI(initial);
-
-// Verify /api/me when signed in.
-async function verifyMe() {
-  if (!currentAuth || !currentAuth.authorized) return;
   const result = await getMe();
-  if (!result.ok) {
-    say(`API check: ${result.error}`);
-  }
+  // Ignore a stale check if the signed-in user changed meanwhile.
+  if (currentAuth?.uid !== state.uid) return;
+  accessAuthorized = result.ok;
+  updateAuthUI(currentAuth);
+  if (!result.ok) say(`API check: ${result.error}`);
 }
 
-// Re-check /api/me whenever auth state becomes authorized.
-subscribeAuthState(async (state) => {
-  updateAuthUI(state);
-  if (state && state.authorized) await verifyMe();
-});
+// Initialize auth state subscription.
+subscribeAuthState(checkAccess);
 
 // Service worker (needs HTTPS or localhost). Failure is non-fatal.
 if ('serviceWorker' in navigator) {

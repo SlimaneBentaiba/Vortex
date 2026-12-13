@@ -85,7 +85,17 @@ test('auth.js module exists and exports expected functions', () => {
   assert.match(auth, /export.*subscribeAuthState/, 'auth.js must export subscribeAuthState');
   assert.match(auth, /export.*currentAuthState/, 'auth.js must export currentAuthState');
   assert.match(auth, /vortex-b335c/, 'auth.js must reference vortex-b335c project');
-  assert.match(auth, /slimaneprs1@gmail\.com/, 'auth.js must reference authorized email');
+  assert.doesNotMatch(auth, /slimaneprs1@gmail\.com/, 'auth.js must not hardcode an email address');
+  assert.doesNotMatch(auth, /AUTHORIZED_EMAIL/, 'auth.js must not hardcode an authorized email');
+  assert.match(read('public/js/main.js'), /accessAuthorized/, 'main.js must derive authorization from /api/me');
+});
+
+test('README states Target is a separate Firebase project and matches the registry', () => {
+  const readme = read('README.md');
+  assert.match(readme, /Target[^.\n]*separate Firebase project/i, 'README must state Target is a separate Firebase project');
+  assert.doesNotMatch(readme, /Same Firebase project as LT/i, 'README must not claim a shared Firebase project');
+  assert.doesNotMatch(readme, /no registered model currently has that confirmed/i, 'README must not claim no free-eligible models');
+  assert.doesNotMatch(readme, /No registered model has\s+`freeTierEligible === true`/i, 'README must match the registry free-tier flags');
 });
 
 test('api/client.js exports authenticated request helpers', () => {
