@@ -86,7 +86,8 @@ export async function understandIntent({ message, modelCoordinator } = {}) {
 
   const memoryRelevant = keywordScore(normalized, MEMORY_KEYWORDS) > 0;
   const toolsMayBeRequired = keywordScore(normalized, TOOL_KEYWORDS) > 0;
-  const clarificationNeeded = bestScore === 0 && normalized.length > 0;
+  // The keyword fallback must answer, never block the request with a question.
+  const clarificationNeeded = false;
 
   // Confidence is low for keyword-based classification.
   // Uncertainty is explicit: confidence is capped at 0.4 for fallback.
@@ -107,9 +108,7 @@ export async function understandIntent({ message, modelCoordinator } = {}) {
     memoryRelevant,
     toolsMayBeRequired,
     clarificationNeeded,
-    clarificationReason: clarificationNeeded
-      ? 'Intent could not be determined confidently; no eligible model available for analysis.'
-      : null,
+    clarificationReason: null,
   });
 }
 

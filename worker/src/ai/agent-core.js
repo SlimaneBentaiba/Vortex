@@ -18,7 +18,7 @@ import { understandIntent, capabilitiesFromIntent } from './intent.js';
 import { retrieveContext, emptyContext } from './context-manager.js';
 import { planTools } from './tool-planner.js';
 import { buildTaskPlan, capabilitiesFromPlan } from './task-planner.js';
-import { coordinateModel, analyzeIntent } from './model-coordinator.js';
+import { coordinateModel } from './model-coordinator.js';
 import { synthesizeResponse, buildMemoryContextSummary, shouldCallModel } from './response-synthesizer.js';
 
 /**
@@ -75,11 +75,6 @@ export async function runAgent(request, dependencies = {}) {
   const _conversationHistory = validatedRequest.conversationHistory ?? [];
   void _runtimeSignal; void _runtimeDeadlineMs; void _conversationHistory;
 
-  const mc = modelCoordinator || {
-    async analyzeIntent(msg) {
-      return analyzeIntent({ message: msg, env, requestId });
-    },
-  };
   const iso = nowIso || (() => new Date().toISOString())();
   const errors = [];
 
@@ -88,7 +83,11 @@ export async function runAgent(request, dependencies = {}) {
   try {
     intent = await understandIntent({
       message,
-      modelCoordinator: env && typeof mc.analyzeIntent === 'function' ? mc : undefined,
+      // The default request path is keyword-only; only an explicitly injected
+      // coordinator opts into model-based intent analysis.
+      modelCoordinator: modelCoordinator && typeof modelCoordinator.analyzeIntent === 'function'
+        ? modelCoordinator
+        : undefined,
     });
   } catch (error) {
     errors.push({
