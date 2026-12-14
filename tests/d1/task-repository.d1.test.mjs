@@ -283,4 +283,403 @@ if (!d1Available) {
     assert.deepEqual((await repo.listMessages('u2', 'c2')).map((m) => m.content), ['u2']);
     assert.equal(await repo.deleteConversation('u1', 'c2'), false);
   });
+
+  // ---- Task runs: create / read / list ----
+
+  test('R2: createTaskRun starts pending with a zero counter and ignores caller lifecycle fields', async () => {
+    const run = await repo.createTaskRun('u1', {
+      id: 'r1', objective: 'do it', maxSteps: 5,
+      status: 'completed', stepCount: 9, startedAt: 'x', completedAt: 'y',
+    });
+    assert.equal(run.status, 'pending');
+    assert.equal(run.stepCount, 0);
+    assert.equal(run.maxSteps, 5);
+    assert.equal(run.startedAt, null);
+    assert.equal(run.completedAt, null);
+    assert.equal(run.error, null);
+    assert.equal(run.createdAt, NOW);
+    const row = await env.db.prepare("SELECT status, step_count FROM task_runs WHERE user_id='u1' AND id='r1'").first();
+    assert.deepEqual({ ...row }, { status: 'pending', step_count: 0 });
+  });
+
+  test('R2: createTaskRun validates its input and rejects an unknown conversation', async () => {
+    await assert.rejects(() => repo.createTaskRun('u1', { id: 'r1' }), (e) => e.code === 'invalid_input');
+    await assert.rejects(() => repo.createTaskRun('u1', { id: 'r1', objective: 'x'.repeat(501) }), (e) => e.code === 'invalid_input');
+    await assert.rejects(() => repo.createTaskRun('u1', { id: 'bad id!', objective: 'o' }), (e) => e.code === 'invalid_input');
+    await assert.rejects(() => repo.createTaskRun('u1', { id: 'r1', objective: 'o', maxSteps: 21 }), (e) => e.code === 'invalid_input');
+    await assert.rejects(() => repo.createTaskRun('u1', { id: 'r2', objective: 'o', conversationId: 'nope' }), (e) => {
+      assert.equal(e.code, 'integrity_error');
+      assert.doesNotMatch(e.message, /FOREIGN KEY|constraint|sqlite/i);
+      return true;
+    });
+    assert.equal(await count('task_runs'), 0);
+  });
+
+  test('R2: listTaskRuns filters by status, orders newest first and is user scoped', async () => {
+    await repo.createTaskRun('u1', { id: 'a', objective: 'o', createdAt: '2026-12-01T00:00:00.000Z' });
+    await repo.createTaskRun('u1', { id: 'b', objective: 'o', createdAt: '2026-12-02T00:00:00.000Z' });
+    await repo.createTaskRun('u1', { id: 'c', objective: 'o', createdAt: '2026-12-03T00:00:00.000Z' });
+    await repo.transitionTaskRunStatus('u1', 'b', 'running');
+    await repo.createTaskRun('u2', { id: 'other', objective: 'o' });
+
+    assert.deepEqual((await repo.listTaskRuns('u1')).map((r) => r.id), ['b', 'c', 'a']);
+    assert.deepEqual((await repo.listTaskRuns('u1', { status: 'running' })).map((r) => r.id), ['b']);
+    assert.deepEqual(await repo.listTaskRuns('u1', { status: 'failed' }), []);
+    assert.deepEqual(await repo.listTaskRuns('u3'), []);
+    assert.equal((await repo.listTaskRuns('u1', { limit: 2 })).length, 2);
+    assert.equal(await repo.getTaskRun('u2', 'a'), null);
+  });
+
+  // ---- Task runs: transitions ----
+
+  test('R2: run transitions move through the state machine and stamp times', async () => {
+    await repo.createTaskRun('u1', { id: 'r1', objective: 'o' });
+    const running = await repo.transitionTaskRunStatus('u1', 'r1', 'running');
+    assert.equal(running.status, 'running');
+    assert.equal(running.startedAt, NOW);
+    assert.equal(running.completedAt, null);
+
+    const done = await repo.transitionTaskRunStatus('u1', 'r1', 'completed');
+    assert.equal(done.status, 'completed');
+    assert.equal(done.completedAt, NOW);
+    assert.equal((await repo.getTaskRun('u1', 'r1')).status, 'completed');
+  });
+
+  test('R2: invalid or skipped run transitions are rejected and change nothing', async () => {
+    await repo.createTaskRun('u1', { id: 'r1', objective: 'o' });
+    await assert.rejects(() => repo.transitionTaskRunStatus('u1', 'r1', 'completed'), (e) => e.code === 'invalid_input');
+    await repo.transitionTaskRunStatus('u1', 'r1', 'running');
+    await repo.transitionTaskRunStatus('u1', 'r1', 'completed');
+    await assert.rejects(() => repo.transitionTaskRunStatus('u1', 'r1', 'running'), (e) => e.code === 'invalid_input');
+    assert.equal((await repo.getTaskRun('u1', 'r1')).status, 'completed');
+  });
+
+  test('R2: transitioning a missing or foreign run returns null', async () => {
+    await repo.createTaskRun('u1', { id: 'r1', objective: 'o' });
+    assert.equal(await repo.transitionTaskRunStatus('u2', 'r1', 'running'), null);
+    assert.equal(await repo.transitionTaskRunStatus('u1', 'missing', 'running'), null);
+    assert.equal((await repo.getTaskRun('u1', 'r1')).status, 'pending');
+  });
+
+  // ---- Task steps: counter and max_steps triggers ----
+
+  test('R2: step insert moves the run counter atomically', async () => {
+    await repo.createTaskRun('u1', { id: 'r1', objective: 'o', maxSteps: 3 });
+    await repo.createTaskStep('u1', { id: 's1', runId: 'r1', description: 'd', type: 'reasoning' });
+    await repo.createTaskStep('u1', { id: 's2', runId: 'r1', stepOrder: 1, description: 'd', type: 'reasoning' });
+    assert.equal((await repo.getTaskRun('u1', 'r1')).stepCount, 2);
+    assert.equal(await count('task_steps'), 2);
+  });
+
+  test('R2: max_steps is enforced by the database and the counter never overshoots', async () => {
+    await repo.createTaskRun('u1', { id: 'r1', objective: 'o', maxSteps: 2 });
+    await repo.createTaskStep('u1', { id: 's1', runId: 'r1', description: 'd', type: 'reasoning' });
+    await repo.createTaskStep('u1', { id: 's2', runId: 'r1', stepOrder: 1, description: 'd', type: 'reasoning' });
+    await assert.rejects(
+      () => repo.createTaskStep('u1', { id: 's3', runId: 'r1', stepOrder: 2, description: 'd', type: 'reasoning' }),
+      (e) => e.code === 'limit_exceeded' && e.message === 'Run has reached its maximum number of steps.',
+    );
+    await assert.rejects(async () => env.db.prepare(
+      `INSERT INTO task_steps (user_id, id, run_id, step_order, description, type, status, created_at, updated_at)
+       VALUES ('u1', 'raw', 'r1', 9, 'd', 'reasoning', 'pending', ?, ?)`,
+    ).bind(NOW, NOW).run(), /max_steps_exceeded/);
+    await assert.rejects(
+      () => env.db.prepare("UPDATE task_runs SET step_count = 99 WHERE user_id='u1' AND id='r1'").run(),
+      /max_steps_exceeded/,
+    );
+    assert.equal((await repo.getTaskRun('u1', 'r1')).stepCount, 2);
+    assert.equal(await count('task_steps'), 2);
+  });
+
+  test('R2: creating a step on a missing/foreign run is not_found; a raw FK insert fails cleanly', async () => {
+    await repo.createTaskRun('u2', { id: 'r1', objective: 'o' });
+    await assert.rejects(() => repo.createTaskStep('u1', { runId: 'r1', description: 'd', type: 'reasoning' }), (e) => e.code === 'not_found');
+    await assert.rejects(() => repo.createTaskStep('u1', { runId: 'nope', description: 'd', type: 'reasoning' }), (e) => e.code === 'not_found');
+    await assert.rejects(async () => env.db.prepare(
+      `INSERT INTO task_steps (user_id, id, run_id, step_order, description, type, status, created_at, updated_at)
+       VALUES ('u1', 'raw', 'nope', 0, 'd', 'reasoning', 'pending', ?, ?)`,
+    ).bind(NOW, NOW).run(), /FOREIGN KEY/);
+    assert.equal(await count('task_steps'), 0);
+  });
+
+  // ---- Task steps: transitions ----
+
+  test('R2: step transitions count attempts and store results', async () => {
+    await repo.createTaskRun('u1', { id: 'r1', objective: 'o' });
+    await repo.createTaskStep('u1', { id: 's1', runId: 'r1', description: 'd', type: 'reasoning', maxAttempts: 2 });
+    const running = await repo.transitionTaskStepStatus('u1', 's1', 'running');
+    assert.equal(running.attemptCount, 1);
+    assert.equal(running.startedAt, NOW);
+    const done = await repo.transitionTaskStepStatus('u1', 's1', 'completed', { result: { ok: true } });
+    assert.equal(done.status, 'completed');
+    assert.deepEqual(done.result, { ok: true });
+    assert.equal(done.completedAt, NOW);
+    assert.deepEqual((await repo.getTaskStep('u1', 's1')).result, { ok: true });
+  });
+
+  test('R2: step attempt budget is enforced across retries', async () => {
+    await repo.createTaskRun('u1', { id: 'r1', objective: 'o' });
+    await repo.createTaskStep('u1', { id: 's1', runId: 'r1', description: 'd', type: 'reasoning', maxAttempts: 1 });
+    await repo.transitionTaskStepStatus('u1', 's1', 'running');
+    await repo.transitionTaskStepStatus('u1', 's1', 'failed');
+    await assert.rejects(
+      () => repo.transitionTaskStepStatus('u1', 's1', 'running'),
+      (e) => e.code === 'invalid_input' || e.code === 'limit_exceeded',
+    );
+    assert.equal((await repo.getTaskStep('u1', 's1')).status, 'failed');
+  });
+
+  test('R2: invalid step transitions and unknown patch fields are rejected', async () => {
+    await repo.createTaskRun('u1', { id: 'r1', objective: 'o' });
+    await repo.createTaskStep('u1', { id: 's1', runId: 'r1', description: 'd', type: 'reasoning' });
+    await assert.rejects(() => repo.transitionTaskStepStatus('u1', 's1', 'completed'), (e) => e.code === 'invalid_input');
+    for (const patch of [{ attemptCount: 2 }, { status: 'completed' }, { bogus: 1 }]) {
+      await assert.rejects(() => repo.transitionTaskStepStatus('u1', 's1', 'running', patch), (e) => e.code === 'invalid_patch');
+    }
+    assert.equal((await repo.getTaskStep('u1', 's1')).status, 'pending');
+    assert.equal(await repo.transitionTaskStepStatus('u1', 'missing', 'running'), null);
+    assert.equal(await repo.transitionTaskStepStatus('u2', 's1', 'running'), null);
+  });
+
+  // ---- 0005 terminal-run guards ----
+
+  test('R2: a terminal run rejects new steps and step transitions (repo and database)', async () => {
+    await repo.createTaskRun('u1', { id: 'r1', objective: 'o' });
+    await repo.createTaskStep('u1', { id: 's1', runId: 'r1', description: 'd', type: 'reasoning' });
+    await repo.transitionTaskRunStatus('u1', 'r1', 'running');
+    await repo.transitionTaskRunStatus('u1', 'r1', 'cancelled');
+
+    await assert.rejects(
+      () => repo.createTaskStep('u1', { id: 's2', runId: 'r1', stepOrder: 1, description: 'd', type: 'reasoning' }),
+      (e) => e.code === 'run_terminal',
+    );
+    await assert.rejects(async () => env.db.prepare(
+      `INSERT INTO task_steps (user_id, id, run_id, step_order, description, type, status, created_at, updated_at)
+       VALUES ('u1', 'raw', 'r1', 2, 'd', 'reasoning', 'pending', ?, ?)`,
+    ).bind(NOW, NOW).run(), /run_terminal/);
+
+    await assert.rejects(
+      () => repo.transitionTaskStepStatus('u1', 's1', 'running'),
+      (e) => e.code === 'run_terminal',
+    );
+    await assert.rejects(
+      () => env.db.prepare("UPDATE task_steps SET status='running' WHERE user_id='u1' AND id='s1'").run(),
+      /run_terminal/,
+    );
+    assert.equal((await repo.getTaskStep('u1', 's1')).status, 'pending');
+  });
+
+  test('R2: only the system may cancel a step inside a terminal run, not the repository', async () => {
+    await repo.createTaskRun('u1', { id: 'r1', objective: 'o' });
+    await repo.createTaskStep('u1', { id: 's1', runId: 'r1', description: 'd', type: 'reasoning' });
+    await repo.transitionTaskRunStatus('u1', 'r1', 'running');
+    await repo.transitionTaskStepStatus('u1', 's1', 'running');
+    await repo.transitionTaskRunStatus('u1', 'r1', 'failed');
+
+    // The public repository refuses every step transition once the run is terminal.
+    await assert.rejects(
+      () => repo.transitionTaskStepStatus('u1', 's1', 'cancelled'),
+      (e) => e.code === 'run_terminal',
+    );
+    assert.equal((await repo.getTaskStep('u1', 's1')).status, 'running');
+
+    // 0005 still permits the system cancel path at the database level.
+    await env.db.prepare("UPDATE task_steps SET status='cancelled' WHERE user_id='u1' AND id='s1'").run();
+    assert.equal((await repo.getTaskStep('u1', 's1')).status, 'cancelled');
+  });
+
+  test('R2: a terminal run cancels its waiting_approval steps only', async () => {
+    await repo.createTaskRun('u1', { id: 'r1', objective: 'o' });
+    await repo.createTaskStep('u1', { id: 'waiting', runId: 'r1', stepOrder: 0, description: 'd', type: 'tool_request' });
+    await repo.createTaskStep('u1', { id: 'pending', runId: 'r1', stepOrder: 1, description: 'd', type: 'reasoning' });
+    await repo.transitionTaskStepStatus('u1', 'waiting', 'waiting_approval');
+    await repo.createTaskRun('u1', { id: 'r2', objective: 'o' });
+    await repo.createTaskStep('u1', { id: 'other', runId: 'r2', description: 'd', type: 'tool_request' });
+    await repo.transitionTaskStepStatus('u1', 'other', 'waiting_approval');
+
+    await repo.transitionTaskRunStatus('u1', 'r1', 'running');
+    await repo.transitionTaskRunStatus('u1', 'r1', 'completed');
+    assert.equal((await repo.getTaskStep('u1', 'waiting')).status, 'cancelled');
+    assert.equal((await repo.getTaskStep('u1', 'pending')).status, 'pending');
+    assert.equal((await repo.getTaskStep('u1', 'other')).status, 'waiting_approval');
+  });
+
+  // ---- Approvals: lifecycle ----
+
+  test('R2: approval is created pending for a waiting step and ignores caller decision metadata', async () => {
+    await repo.createTaskRun('u1', { id: 'r1', objective: 'o' });
+    await repo.createTaskStep('u1', { id: 's1', runId: 'r1', description: 'd', type: 'tool_request' });
+    await repo.transitionTaskStepStatus('u1', 's1', 'waiting_approval');
+    const a = await repo.createApprovalRequest('u1', {
+      id: 'a1', runId: 'r1', stepId: 's1', actionType: 'send_email', riskLevel: 'sensitive_external',
+      summary: 'Send the draft', status: 'approved', decidedBy: 'attacker', decidedAt: '2000-01-01T00:00:00.000Z',
+    });
+    assert.equal(a.status, 'pending');
+    assert.equal(a.decidedBy, null);
+    assert.equal(a.decidedAt, null);
+    const row = await env.db.prepare("SELECT status, decided_by FROM approval_requests WHERE user_id='u1' AND id='a1'").first();
+    assert.deepEqual({ ...row }, { status: 'pending', decided_by: null });
+  });
+
+  test('R2: approval can only be requested for a waiting step in an active run', async () => {
+    const input = { id: 'a1', runId: 'r1', stepId: 's1', actionType: 'x', riskLevel: 'internal_write', summary: 's' };
+    await repo.createTaskRun('u1', { id: 'r1', objective: 'o' });
+    await repo.createTaskStep('u1', { id: 's1', runId: 'r1', description: 'd', type: 'tool_request' });
+    await assert.rejects(() => repo.createApprovalRequest('u1', input), (e) => e.code === 'step_not_waiting_approval');
+    await repo.transitionTaskStepStatus('u1', 's1', 'waiting_approval');
+    await repo.createApprovalRequest('u1', input);
+    await repo.transitionTaskRunStatus('u1', 'r1', 'running');
+    await repo.transitionTaskRunStatus('u1', 'r1', 'cancelled');
+    await assert.rejects(
+      () => repo.createApprovalRequest('u1', { ...input, id: 'a2' }),
+      (e) => e.code === 'run_terminal',
+    );
+    assert.equal(await count('approval_requests'), 1);
+  });
+
+  test('R2: decideApprovalRequest records the authenticated user and refuses a second decision', async () => {
+    await repo.createTaskRun('u1', { id: 'r1', objective: 'o' });
+    await repo.createTaskStep('u1', { id: 's1', runId: 'r1', description: 'd', type: 'tool_request' });
+    await repo.transitionTaskStepStatus('u1', 's1', 'waiting_approval');
+    await repo.createApprovalRequest('u1', { id: 'a1', runId: 'r1', stepId: 's1', actionType: 'x', riskLevel: 'safe_read', summary: 's' });
+
+    const d = await repo.decideApprovalRequest('u1', 'a1', 'approved');
+    assert.equal(d.status, 'approved');
+    assert.equal(d.decidedBy, 'u1');
+    assert.equal(d.decidedAt, NOW);
+    const row = await env.db.prepare("SELECT status, decided_by FROM approval_requests WHERE user_id='u1' AND id='a1'").first();
+    assert.deepEqual({ ...row }, { status: 'approved', decided_by: 'u1' });
+
+    await assert.rejects(() => repo.decideApprovalRequest('u1', 'a1', 'denied'), /already finalized/);
+    await assert.rejects(() => repo.decideApprovalRequest('u1', 'a1', 'expired'), (e) => e.code === 'invalid_decision');
+    assert.equal(await repo.decideApprovalRequest('u2', 'a1', 'approved'), null);
+  });
+
+  test('R2: an expired approval is refused and persisted as expired with no decider', async () => {
+    const clock = { t: NOW };
+    const timed = createTaskRepository(env.db, { now: () => clock.t, newId: nextId });
+    await timed.createTaskRun('u1', { id: 'r1', objective: 'o' });
+    await timed.createTaskStep('u1', { id: 's1', runId: 'r1', description: 'd', type: 'tool_request' });
+    await timed.transitionTaskStepStatus('u1', 's1', 'waiting_approval');
+    await timed.createApprovalRequest('u1', {
+      id: 'a1', runId: 'r1', stepId: 's1', actionType: 'x', riskLevel: 'safe_read', summary: 's',
+      expiresAt: '2026-12-14T10:05:00.000Z',
+    });
+    clock.t = '2026-12-14T10:05:00.000Z';
+    await assert.rejects(() => timed.decideApprovalRequest('u1', 'a1', 'approved'), (e) => e.code === 'approval_expired');
+    const row = await env.db.prepare("SELECT status, decided_by FROM approval_requests WHERE user_id='u1' AND id='a1'").first();
+    assert.deepEqual({ ...row }, { status: 'expired', decided_by: null });
+  });
+
+  test('R2: a non-future or invalid expiresAt is rejected at creation', async () => {
+    await repo.createTaskRun('u1', { id: 'r1', objective: 'o' });
+    await repo.createTaskStep('u1', { id: 's1', runId: 'r1', description: 'd', type: 'tool_request' });
+    await repo.transitionTaskStepStatus('u1', 's1', 'waiting_approval');
+    const base = { id: 'a1', runId: 'r1', stepId: 's1', actionType: 'x', riskLevel: 'safe_read', summary: 's' };
+    for (const bad of ['not a date', '2026-12-14T09:00:00.000Z', NOW]) {
+      await assert.rejects(() => repo.createApprovalRequest('u1', { ...base, expiresAt: bad }), (e) => e.code === 'invalid_patch');
+    }
+    assert.equal(await count('approval_requests'), 0);
+  });
+
+  test('R2: expireDueApprovals expires only due pending rows and is user/run scoped', async () => {
+    const clock = { t: NOW };
+    const timed = createTaskRepository(env.db, { now: () => clock.t, newId: nextId });
+    await timed.createTaskRun('u1', { id: 'r1', objective: 'o' });
+    await timed.createTaskStep('u1', { id: 's1', runId: 'r1', description: 'd', type: 'tool_request' });
+    await timed.transitionTaskStepStatus('u1', 's1', 'waiting_approval');
+    const base = { runId: 'r1', stepId: 's1', actionType: 'x', riskLevel: 'safe_read', summary: 's' };
+    await timed.createApprovalRequest('u1', { ...base, id: 'due', expiresAt: '2026-12-14T10:01:00.000Z' });
+    await timed.createApprovalRequest('u1', { ...base, id: 'later', expiresAt: '2026-12-14T11:00:00.000Z' });
+    await timed.createApprovalRequest('u1', { ...base, id: 'never' });
+
+    clock.t = '2026-12-14T10:30:00.000Z';
+    assert.equal(await timed.expireDueApprovals('u2'), 0);
+    assert.equal(await timed.expireDueApprovals('u1', { runId: 'other' }), 0);
+    assert.equal(await timed.expireDueApprovals('u1', { runId: 'r1' }), 1);
+    assert.equal((await timed.getApprovalRequest('u1', 'due')).status, 'expired');
+    assert.equal((await timed.getApprovalRequest('u1', 'later')).status, 'pending');
+    assert.equal((await timed.getApprovalRequest('u1', 'never')).status, 'pending');
+    assert.equal(await timed.expireDueApprovals('u1'), 0, 'already expanded rows are not counted twice');
+  });
+
+  test('R2: a terminal run cancels its pending approvals and they can no longer be decided', async () => {
+    await repo.createTaskRun('u1', { id: 'r1', objective: 'o' });
+    await repo.createTaskStep('u1', { id: 's1', runId: 'r1', description: 'd', type: 'tool_request' });
+    await repo.transitionTaskStepStatus('u1', 's1', 'waiting_approval');
+    await repo.createApprovalRequest('u1', { id: 'p1', runId: 'r1', stepId: 's1', actionType: 'x', riskLevel: 'safe_read', summary: 's' });
+    await repo.transitionTaskRunStatus('u1', 'r1', 'running');
+    assert.equal((await repo.getApprovalRequest('u1', 'p1')).status, 'pending');
+    await repo.transitionTaskRunStatus('u1', 'r1', 'completed');
+    const p1 = await repo.getApprovalRequest('u1', 'p1');
+    assert.equal(p1.status, 'cancelled');
+    assert.equal(p1.decidedBy, null);
+    assert.ok(p1.decidedAt);
+    await assert.rejects(() => repo.decideApprovalRequest('u1', 'p1', 'approved'), /already finalized/);
+    assert.equal(await count('approval_requests'), 1);
+  });
+
+  test('R2: listApprovalRequests filters by status and run, newest first, per user', async () => {
+    await repo.createTaskRun('u1', { id: 'r1', objective: 'o' });
+    await repo.createTaskStep('u1', { id: 's1', runId: 'r1', description: 'd', type: 'tool_request' });
+    await repo.transitionTaskStepStatus('u1', 's1', 'waiting_approval');
+    const base = { runId: 'r1', stepId: 's1', actionType: 'x', riskLevel: 'safe_read', summary: 's' };
+    await repo.createApprovalRequest('u1', { ...base, id: 'a1', requestedAt: '2026-12-14T09:00:00.000Z' });
+    await repo.createApprovalRequest('u1', { ...base, id: 'a2', requestedAt: '2026-12-14T10:00:00.000Z' });
+    await repo.decideApprovalRequest('u1', 'a1', 'approved');
+
+    assert.deepEqual((await repo.listApprovalRequests('u1')).map((a) => a.id), ['a2', 'a1']);
+    assert.deepEqual((await repo.listApprovalRequests('u1', { status: 'pending' })).map((a) => a.id), ['a2']);
+    assert.deepEqual((await repo.listApprovalRequests('u1', { runId: 'r1' })).map((a) => a.id), ['a2', 'a1']);
+    assert.deepEqual(await repo.listApprovalRequests('u2'), []);
+  });
+
+  // ---- Foreign-key integrity and normalized errors ----
+
+  test('R2: the database rejects an approval whose step belongs to another run or user', async () => {
+    await repo.createTaskRun('u1', { id: 'rA', objective: 'o' });
+    await repo.createTaskStep('u1', { id: 'sA', runId: 'rA', description: 'd', type: 'tool_request' });
+    await repo.transitionTaskStepStatus('u1', 'sA', 'waiting_approval');
+    await repo.createTaskRun('u1', { id: 'rB', objective: 'o' });
+    await assert.rejects(
+      () => repo.createApprovalRequest('u1', { id: 'x', runId: 'rB', stepId: 'sA', actionType: 'x', riskLevel: 'safe_read', summary: 's' }),
+      (e) => e.code === 'not_found',
+    );
+    await assert.rejects(async () => env.db.prepare(
+      `INSERT INTO approval_requests (user_id, id, run_id, step_id, action_type, risk_level, summary, status, requested_at)
+       VALUES ('u1', 'rawB', 'rB', 'sA', 'x', 'safe_read', 's', 'pending', ?)`,
+    ).bind(NOW).run(), /FOREIGN KEY/);
+    await assert.rejects(async () => env.db.prepare(
+      `INSERT INTO approval_requests (user_id, id, run_id, step_id, action_type, risk_level, summary, status, requested_at)
+       VALUES ('u2', 'rawU', 'rA', 'sA', 'x', 'safe_read', 's', 'pending', ?)`,
+    ).bind(NOW).run(), /FOREIGN KEY/);
+    assert.equal(await count('approval_requests'), 0);
+  });
+
+  test('R2: database errors are normalized to stable codes without SQL text or a cause', async () => {
+    const noSql = (e) => !/UNIQUE|FOREIGN KEY|constraint|SQLITE|sqlite|task_runs\.|task_steps\./i.test(e.message);
+    await repo.createConversation('u1', { id: 'c1' });
+    await assert.rejects(() => repo.createConversation('u1', { id: 'c1' }), (e) => e.code === 'conflict' && noSql(e) && e.cause === undefined);
+    await assert.rejects(
+      () => repo.createTaskRun('u1', { id: 'r1', objective: 'o', conversationId: 'nope' }),
+      (e) => e.code === 'integrity_error' && noSql(e) && e.cause === undefined,
+    );
+    await repo.createTaskRun('u1', { id: 'r2', objective: 'o' });
+    await assert.rejects(() => repo.createTaskRun('u1', { id: 'r2', objective: 'o' }), (e) => e.code === 'conflict' && noSql(e));
+  });
+
+  test('R2: runs, steps and approvals stay isolated per user', async () => {
+    await repo.createTaskRun('u1', { id: 'r1', objective: 'o' });
+    await repo.createTaskStep('u1', { id: 's1', runId: 'r1', description: 'd', type: 'tool_request' });
+    await repo.transitionTaskStepStatus('u1', 's1', 'waiting_approval');
+    await repo.createApprovalRequest('u1', { id: 'a1', runId: 'r1', stepId: 's1', actionType: 'x', riskLevel: 'safe_read', summary: 's' });
+
+    assert.equal(await repo.getTaskRun('u2', 'r1'), null);
+    assert.deepEqual(await repo.listTaskRuns('u2'), []);
+    assert.equal(await repo.getTaskStep('u2', 's1'), null);
+    assert.deepEqual(await repo.listTaskSteps('u2', 'r1'), []);
+    assert.equal(await repo.getApprovalRequest('u2', 'a1'), null);
+    assert.deepEqual(await repo.listApprovalRequests('u2'), []);
+    await assert.rejects(() => repo.createTaskStep('u2', { runId: 'r1', description: 'd', type: 'reasoning' }), (e) => e.code === 'not_found');
+  });
 }
