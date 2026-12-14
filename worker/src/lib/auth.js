@@ -40,7 +40,7 @@ const emailNotVerified = () =>
 const unavailable = () =>
   json({ error: 'auth_unavailable', message: 'Authentication is temporarily unavailable.' }, 503);
 
-/** @returns {Promise<{user: {uid: string, email: string}} | {response: Response}>} */
+/** @returns {Promise<{user: {uid: string, email: string, authTime: number}} | {response: Response}>} */
 export async function requireAuth(request, env) {
   // Behind Cloudflare this header is set by the edge and cannot be spoofed by the client.
   const client = request.headers.get('CF-Connecting-IP') ?? 'unknown';
@@ -89,27 +89,28 @@ export async function requireAuth(request, env) {
   }
   if (!identity.emailVerified) return { response: emailNotVerified() };
 
-  return { user: { uid: identity.uid, email } };
+  // authTime is the VERIFIED token's auth_time claim (seconds). It drives the reauth gate.
+  return { user: { uid: identity.uid, email, authTime: identity.authTime } };
 }
 
-/** Build a MemoryService actor from the verified request. */
+/** Build a MemoryService actor from the identity that requireAuth already verified. */
 export function getActor(request, env) {
-  const auth = requireAuth(request, env);
-  // Note: getActor is synchronous but requireAuth is async. In practice the routes
-  // call requireAuth first, then getActor. We store the identity on the request.
+  // getActor is synchronous: it only reads the identity that requireAuth stored on the request.
+  // It never calls requireAuth (the route already awaited it) and never verifies a token twice.
   if (!request.__authIdentity) {
-    // This should not happen if routes call requireAuth first.
-    // Fallback: extract from headers (only for routes that skip requireAuth, which shouldn't exist).
+    // This must not happen: routes call requireAuth first. Fail closed instead of inventing auth.
     throw new Error('Actor not available: call requireAuth first');
   }
-  const { uid, email } = request.__authIdentity;
+  const { uid, email, authTime } = request.__authIdentity;
   const requestId = crypto.randomUUID();
-  // authTime is the token's auth_time claim if present, else now
-  const authTime = Math.floor(Date.now() / 1000);
   return { userId: uid, kind: 'user', email, authTime, requestId };
 }
 
 // Internal: attach verified identity to request for getActor
 export function __setActorIdentity(request, identity) {
-  request.__authIdentity = { uid: identity.uid, email: identity.email?.toLowerCase() ?? null };
+  request.__authIdentity = {
+    uid: identity.uid,
+    email: identity.email?.toLowerCase() ?? null,
+    authTime: identity.authTime,
+  };
 }

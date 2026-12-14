@@ -534,3 +534,100 @@ test('Duplicate keyed memory detection', async () => {
   assert.equal(body.duplicate, true);
   assert.ok(body.memory.id);
 });
+
+// ---- R2 task 5: token auth_time drives the 5-minute reauth gate ----
+
+const staleToken = () => sign({ payload: { auth_time: Math.floor(Date.now() / 1000) - 400 } });
+
+async function sensitiveMemory(token) {
+  const res = await call(token, {
+    method: 'POST',
+    body: { type: 'personal', key: 'reauth-sensitive', title: 'Health note', content: 'My medical diagnosis and medication.' },
+  });
+  assert.equal(res.status, 201);
+  const body = await res.json();
+  assert.equal(body.memory.status, 'pending_confirmation');
+  return body.memory.id;
+}
+
+test('R2 reauth: a stale token still reaches GET /api/me and returns only uid and email', async () => {
+  if (!d1Available) return;
+  await resetDb();
+  const token = await staleToken();
+  const res = await call(token, { path: '/api/me' });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.deepEqual(Object.keys(body).sort(), ['email', 'uid']);
+  assert.equal(body.uid, 'uid-owner');
+  assert.equal(body.email, OWNER);
+});
+
+test('R2 reauth: a stale token cannot purge a memory', async () => {
+  if (!d1Available) return;
+  await resetDb();
+  const fresh = await sign();
+  const created = await (await call(fresh, {
+    method: 'POST',
+    body: { type: 'personal', key: 'reauth-purge', title: 'Purge me', content: 'Purge me later.' },
+  })).json();
+
+  const res = await call(await staleToken(), {
+    path: `/api/memories/${created.memory.id}/purge`,
+    method: 'DELETE',
+    headers: { 'x-confirm': 'true' },
+  });
+  await assertRejected(res, 401, 'reauth_required');
+  const stillThere = await call(fresh, { path: `/api/memories/${created.memory.id}` });
+  assert.equal(stillThere.status, 200, 'the refused purge must not delete the memory');
+});
+
+test('R2 reauth: a stale token cannot export memories', async () => {
+  if (!d1Available) return;
+  await resetDb();
+  await call(await sign(), {
+    method: 'POST',
+    body: { type: 'personal', key: 'reauth-export', title: 'Export me', content: 'Export me later.' },
+  });
+  const res = await call(await staleToken(), { path: '/api/memories/export' });
+  await assertRejected(res, 401, 'reauth_required');
+});
+
+test('R2 reauth: a stale token cannot import memories', async () => {
+  if (!d1Available) return;
+  await resetDb();
+  const fresh = await sign();
+  await call(fresh, {
+    method: 'POST',
+    body: { type: 'personal', key: 'reauth-import', title: 'Import me', content: 'Import me later.' },
+  });
+  const doc = await (await call(fresh, { path: '/api/memories/export' })).json();
+  await resetDb();
+
+  const res = await call(await staleToken(), { path: '/api/memories/import', method: 'POST', body: doc });
+  await assertRejected(res, 401, 'reauth_required');
+  const list = await (await call(fresh, { path: '/api/memories' })).json();
+  assert.equal(list.items.length, 0, 'the refused import must not insert anything');
+});
+
+test('R2 reauth: a stale token cannot confirm a sensitive memory', async () => {
+  if (!d1Available) return;
+  await resetDb();
+  const fresh = await sign();
+  const id = await sensitiveMemory(fresh);
+
+  const res = await call(await staleToken(), { path: `/api/memories/${id}/confirm`, method: 'POST' });
+  await assertRejected(res, 401, 'reauth_required');
+  const after = await (await call(fresh, { path: `/api/memories/${id}` })).json();
+  assert.equal(after.status, 'pending_confirmation', 'the refused confirm must not change the memory');
+});
+
+test('R2 reauth: a fresh token can still confirm a sensitive memory', async () => {
+  if (!d1Available) return;
+  await resetDb();
+  const fresh = await sign();
+  const id = await sensitiveMemory(fresh);
+  const res = await call(fresh, { path: `/api/memories/${id}/confirm`, method: 'POST' });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.status, 'active');
+});

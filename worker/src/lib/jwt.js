@@ -153,7 +153,7 @@ const isNumber = (value) => typeof value === 'number' && Number.isFinite(value);
 
 /**
  * Verify a Firebase ID token.
- * @returns {Promise<{uid: string, email: string|null, emailVerified: boolean}>}
+ * @returns {Promise<{uid: string, email: string|null, emailVerified: boolean, authTime: number}>}
  * @throws {TokenError} token invalid; {VerifierUnavailableError} cannot verify right now.
  */
 export async function verifyIdToken(token, { projectId } = {}) {
@@ -201,5 +201,6 @@ export async function verifyIdToken(token, { projectId } = {}) {
     uid: claims.sub,
     email: typeof claims.email === 'string' ? claims.email : null,
     emailVerified: claims.email_verified === true, // strict: the string "true" does not count
+    authTime: claims.auth_time, // seconds since the user last signed in (already validated above)
   };
 }
