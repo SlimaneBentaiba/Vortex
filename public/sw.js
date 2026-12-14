@@ -5,7 +5,7 @@
 //
 // When you change any file listed below, bump CACHE_VERSION so clients refresh.
 
-const CACHE_VERSION = 'v4';
+const CACHE_VERSION = 'v5';
 const CACHE = `vortex-shell-${CACHE_VERSION}`;
 
 const SHELL = [
@@ -21,6 +21,7 @@ const SHELL = [
   'js/api/client.js',
   'js/ui/chat.js',
   'js/ui/composer.js',
+  'js/ui/conversations.js',
   'js/ui/sidebar.js',
   'js/voice/mic-placeholder.js',
   'icons/icon.svg',

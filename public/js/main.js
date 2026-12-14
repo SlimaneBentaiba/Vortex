@@ -1,8 +1,17 @@
 // VORTEX frontend entry point. Wires the UI modules together.
 // Firebase Authentication milestone: Google Sign-In + authenticated API access.
 
-import { checkHealth, getMe, sendChat } from './api/client.js';
+import {
+  checkHealth,
+  getMe,
+  sendChat,
+  listConversations,
+  getConversation,
+  listConversationMessages,
+  deleteConversation,
+} from './api/client.js';
 import { createChat } from './ui/chat.js';
+import { createConversationsUI, parseConversationHash, conversationHash } from './ui/conversations.js';
 import { initComposer } from './ui/composer.js';
 import { initSidebar } from './ui/sidebar.js';
 import { initMicPlaceholder } from './voice/mic-placeholder.js';
@@ -24,6 +33,117 @@ const sidebar = initSidebar({
   mainRegion: $('main-region'),
 });
 
+const chatTitle = document.querySelector('.topbar__title');
+let currentConversationId = null;
+
+const conversationsUI = createConversationsUI({
+  mount: document.querySelector('.nav__list'),
+  onOpen: (id) => {
+    openConversation(id);
+    sidebar.close({ restoreFocus: false });
+  },
+  onDelete: (id) => {
+    deleteSavedConversation(id);
+  },
+});
+
+function syncConversationHash() {
+  if (!window.history?.replaceState) return;
+  const hash = currentConversationId ? conversationHash(currentConversationId) : '';
+  window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${hash}`);
+}
+
+function setCurrentConversation(id, title) {
+  currentConversationId = id || null;
+  if (chatTitle) {
+    chatTitle.textContent = id ? (title || 'Chat') : 'New chat';
+  }
+  syncConversationHash();
+}
+
+async function refreshConversations() {
+  const result = await listConversations();
+  if (!result.ok) {
+    if (result.error === 'unauthorized' || result.error === 'forbidden') {
+      conversationsUI.clear();
+    }
+    return;
+  }
+  conversationsUI.setConversations(result.conversations, currentConversationId);
+}
+
+async function openConversation(id) {
+  const [conversationResult, messagesResult] = await Promise.all([
+    getConversation(id),
+    listConversationMessages(id),
+  ]);
+  if (!conversationResult.ok || !messagesResult.ok) {
+    const error = !conversationResult.ok ? conversationResult.error : messagesResult.error;
+    if (error === 'not_found') {
+      setCurrentConversation(null, null);
+      chat.clear();
+      chat.addError('That chat could not be found. It may have been deleted.');
+      refreshConversations();
+    } else if (error === 'unauthorized') {
+      chat.addError('Your session has expired. Please sign in again.');
+    } else {
+      chat.addError('Could not load that chat. Please try again.');
+    }
+    return;
+  }
+
+  setCurrentConversation(id, conversationResult.conversation?.title || 'Chat');
+  chat.clear();
+  for (const message of messagesResult.messages) {
+    if (message.role === 'user') {
+      chat.addUserMessage(message.content);
+    } else if (message.role === 'assistant') {
+      const modelInfo = (message.provider || message.model)
+        ? { provider: message.provider, model: message.model }
+        : undefined;
+      chat.addAssistantMessage(message.content, modelInfo);
+    }
+  }
+  refreshConversations();
+}
+
+async function deleteSavedConversation(id) {
+  const confirmed = typeof window.confirm === 'function'
+    ? window.confirm('Delete this chat permanently?')
+    : false;
+  if (!confirmed) return;
+
+  const result = await deleteConversation(id);
+  if (!result.ok) {
+    chat.addError(result.error === 'unauthorized'
+      ? 'Your session has expired. Please sign in again.'
+      : 'Could not delete that chat. Please try again.');
+    return;
+  }
+  if (currentConversationId === id) {
+    setCurrentConversation(null, null);
+    chat.clear();
+  }
+  refreshConversations();
+}
+
+async function restoreConversationFromHash() {
+  const id = parseConversationHash(window.location.hash);
+  if (id) {
+    await openConversation(id);
+  } else {
+    setCurrentConversation(null, null);
+    refreshConversations();
+  }
+}
+
+function resetConversationView() {
+  currentConversationId = null;
+  chat.clear();
+  if (chatTitle) chatTitle.textContent = 'New chat';
+  conversationsUI.clear();
+}
+
 const composer = initComposer({
   form: $('composer'),
   input: $('message-input'),
@@ -35,7 +155,13 @@ const composer = initComposer({
     chat.showLoading();
 
     try {
-      const result = await sendChat(text);
+      const result = await sendChat(text, currentConversationId);
+
+      if (result.conversationId && result.conversationId !== currentConversationId) {
+        const title = text.trim().replace(/\s+/g, ' ').slice(0, 60);
+        setCurrentConversation(result.conversationId, title);
+      }
+      if (result.conversationId) refreshConversations();
 
       if (result.status === 'clarification_needed' && result.response) {
         // Clarification is a valid assistant response even though Agent Core
@@ -72,6 +198,14 @@ const composer = initComposer({
           message =
             'No verified free AI model is currently available to process your message. ' +
             'Please try again later.';
+        } else if (result.error === 'rate_limit_exceeded') {
+          message = result.retryAfter
+            ? `You're sending messages too quickly. Please try again in ${result.retryAfter} seconds.`
+            : "You're sending messages too quickly. Please try again shortly.";
+        } else if (result.error === 'not_found') {
+          message = 'That chat no longer exists. Start a new chat and try again.';
+          setCurrentConversation(null, null);
+          refreshConversations();
         } else if (result.error === 'invalid_input') {
           message = 'Your message could not be processed. Please check it and try again.';
         } else if (result.error === 'timed_out') {
@@ -93,7 +227,9 @@ const composer = initComposer({
 });
 
 $('new-chat').addEventListener('click', () => {
+  setCurrentConversation(null, null);
   chat.clear();
+  refreshConversations();
   sidebar.close({ restoreFocus: false });
   composer.focus();
 });
@@ -186,6 +322,9 @@ signInButton.addEventListener('click', async () => {
 signOutButton.addEventListener('click', async () => {
   try {
     await signOutUser();
+    currentConversationId = null;
+    syncConversationHash();
+    resetConversationView();
   } catch (error) {
     say('Sign-out failed.');
     console.error('Sign-out failed:', error);
@@ -196,15 +335,24 @@ signOutButton.addEventListener('click', async () => {
 async function checkAccess(state) {
   currentAuth = state;
   accessAuthorized = null;
+  if (!state) {
+    resetConversationView();
+    updateAuthUI(state);
+    return;
+  }
   updateAuthUI(state);
-  if (!state) return;
 
   const result = await getMe();
   // Ignore a stale check if the signed-in user changed meanwhile.
   if (currentAuth?.uid !== state.uid) return;
   accessAuthorized = result.ok;
   updateAuthUI(currentAuth);
-  if (!result.ok) say(`API check: ${result.error}`);
+  if (result.ok) {
+    await restoreConversationFromHash();
+  } else {
+    conversationsUI.clear();
+    say(`API check: ${result.error}`);
+  }
 }
 
 // Initialize auth state subscription.

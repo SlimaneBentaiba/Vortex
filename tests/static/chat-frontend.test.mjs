@@ -343,3 +343,73 @@ test('memory wrappers send explicit confirmation and version headers', () => {
   assert.match(client, /method: 'PATCH'/);
   assert.match(client, /\/purge/);
 });
+
+// ---- R1 Task 5: saved chats + reload ----
+
+test('conversation hash helpers round-trip valid ids and reject invalid ones', async () => {
+  const { parseConversationHash, conversationHash } = await import('../../public/js/ui/conversations.js');
+  assert.equal(conversationHash('conv_abc-123'), '#c=conv_abc-123');
+  assert.equal(parseConversationHash('#c=conv_abc-123'), 'conv_abc-123');
+  assert.equal(parseConversationHash('#c=bad%20id'), null);
+  assert.equal(parseConversationHash('#c='), null);
+  assert.equal(parseConversationHash('#other=conv_1'), null);
+  assert.equal(parseConversationHash(''), null);
+});
+
+test('createConversationsUI lists chats, opens on click, deletes on click', async () => {
+  const { createConversationsUI } = await import('../../public/js/ui/conversations.js');
+  const mount = createMockElement();
+  const planned = createMockElement();
+  planned.className = 'nav__item nav__item--planned';
+  planned.textContent = 'Saved chats Planned';
+  mount.append(planned);
+
+  const opened = [];
+  const deleted = [];
+  const doc = { createElement: () => createMockButton() };
+  const ui = createConversationsUI({
+    mount,
+    doc,
+    onOpen: (id) => opened.push(id),
+    onDelete: (id, title) => deleted.push([id, title]),
+  });
+
+  assert.equal(mount.querySelectorAll('.nav__item--planned').length, 0, 'planned placeholder is removed');
+  ui.setConversations([
+    { id: 'conv_1', title: 'First chat' },
+    { id: 'conv_2', title: 'Second chat' },
+  ], 'conv_1');
+
+  const openButtons = mount.querySelectorAll('.saved-chat__open');
+  assert.equal(openButtons.length, 2);
+  assert.equal(openButtons[0].textContent, 'First chat');
+  assert.equal(openButtons[0].getAttribute('aria-current'), 'true');
+  openButtons[1].dispatchEvent({ type: 'click' });
+  assert.deepEqual(opened, ['conv_2']);
+
+  const deleteButtons = mount.querySelectorAll('.saved-chat__delete');
+  assert.equal(deleteButtons.length, 2);
+  deleteButtons[0].dispatchEvent({ type: 'click' });
+  assert.deepEqual(deleted, [['conv_1', 'First chat']]);
+
+  ui.setConversations([], null);
+  assert.equal(mount.querySelectorAll('.saved-chat__open').length, 0);
+  assert.equal(mount.querySelectorAll('.saved-chats__empty').length, 1);
+});
+
+test('main wires saved chats, hash restore, and reload persistence', () => {
+  const main = readFileSync(join(ROOT, 'public/js/main.js'), 'utf8');
+  assert.match(main, /from '\.\/ui\/conversations\.js'/);
+  assert.match(main, /parseConversationHash/);
+  assert.match(main, /getConversation\(/);
+  assert.match(main, /listConversationMessages\(/);
+  assert.match(main, /deleteConversation\(/);
+  assert.match(main, /sendChat\(text,\s*currentConversationId\)/);
+  assert.match(main, /history\.replaceState/);
+});
+
+test('service worker precaches the conversations UI and bumps the cache version', () => {
+  const sw = readFileSync(join(ROOT, 'public/sw.js'), 'utf8');
+  assert.match(sw, /'js\/ui\/conversations\.js'/);
+  assert.match(sw, /CACHE_VERSION = 'v5'/);
+});
