@@ -2,7 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { join, dirname, resolve, extname } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { join, dirname, resolve, extname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -16,6 +17,12 @@ function* walk(dir) {
     if (statSync(path).isDirectory()) yield* walk(path);
     else yield path;
   }
+}
+
+/** Tracked files only: ignored local secret files (.dev.vars, .env, ...) are never read. */
+function trackedFiles() {
+  const out = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8' });
+  return out.split('\0').filter(Boolean).map((file) => join(ROOT, file));
 }
 
 /** Width/height from a PNG's IHDR header. */
@@ -110,16 +117,17 @@ test('milestone 1 scope: no Firebase, AI provider or LT code is wired in', () =>
   }
 });
 
-test('no secrets are present in the repo and git ignores secret files', () => {
+test('no secrets are present in tracked files and git ignores local secret files', () => {
   const patterns = [/AIza[0-9A-Za-z_-]{35}/, /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
     /gsk_[A-Za-z0-9]{20,}/, /\bsk-[A-Za-z0-9]{20,}/, /ya29\.[0-9A-Za-z_-]{20,}/];
-  for (const file of walk(ROOT)) {
+  for (const file of trackedFiles()) {
     if (/\.(png|ico)$/.test(file)) continue;
     const text = readFileSync(file, 'utf8');
     for (const re of patterns) {
       // Firebase API key is public client configuration, not a secret.
       if (re.source.startsWith('AIza') && file.includes('auth.js')) continue;
-      assert.doesNotMatch(text, re, `possible secret in ${file}`);
+      // Report only the path: assertion output must never echo file contents.
+      assert.ok(!re.test(text), `possible secret pattern in ${relative(ROOT, file)}`);
     }
   }
   const ignore = read('.gitignore');
