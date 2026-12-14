@@ -179,7 +179,8 @@ async function handleAudit(actor, request, env) {
   if (url.searchParams.has('action')) filter.action = url.searchParams.get('action');
   if (url.searchParams.has('limit')) filter.limit = Math.min(parseInt(url.searchParams.get('limit'), 10), 100);
   if (url.searchParams.has('cursor')) {
-    try { filter.cursor = JSON.parse(url.searchParams.get('cursor')); } catch { return badRequest('Invalid cursor.'); }
+    // The cursor is opaque (base64url). Pass the raw string; the service validates and decodes it.
+    filter.cursor = url.searchParams.get('cursor');
   }
   const service = getService(env);
   try {

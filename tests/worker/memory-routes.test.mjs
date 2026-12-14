@@ -631,3 +631,54 @@ test('R2 reauth: a fresh token can still confirm a sensitive memory', async () =
   const body = await res.json();
   assert.equal(body.status, 'active');
 });
+
+// ---- R2 task 6: GET /api/memories/audit cursor parsing ----
+
+test('R2 audit: the opaque cursor paginates the audit trail without gaps or duplicates', async () => {
+  if (!d1Available) return;
+  await resetDb();
+  const token = await sign();
+  for (let i = 0; i < 5; i += 1) {
+    await call(token, {
+      method: 'POST',
+      body: { type: 'personal', key: `audit-page-${i}`, title: `Audit Page ${i}`, content: `Content ${i}` },
+    });
+  }
+
+  const first = await call(token, { path: '/api/memories/audit?limit=2' });
+  assert.equal(first.status, 200);
+  const firstBody = await first.json();
+  assert.equal(firstBody.items.length, 2);
+  assert.ok(firstBody.nextCursor, 'the first page must offer a cursor');
+
+  const seen = [];
+  let cursor = null;
+  let pages = 0;
+  do {
+    const path = `/api/memories/audit?limit=2${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
+    const res = await call(token, { path });
+    assert.equal(res.status, 200, `a cursor returned by the API must be accepted (page ${pages + 1})`);
+    const body = await res.json();
+    assert.ok(Array.isArray(body.items));
+    seen.push(...body.items.map((item) => item.id));
+    cursor = body.nextCursor;
+    pages += 1;
+  } while (cursor && pages < 10);
+
+  assert.equal(pages, 3, '5 rows at 2 per page need 3 pages');
+  assert.equal(seen.length, 5);
+  assert.equal(new Set(seen).size, 5, 'no duplicate audit rows across pages');
+});
+
+test('R2 audit: an invalid cursor is rejected with 400 invalid_input', async () => {
+  if (!d1Available) return;
+  await resetDb();
+  const token = await sign();
+  const wrongShape = Buffer.from(JSON.stringify({ x: 1 })).toString('base64url');
+  for (const bad of ['not-a-cursor', '!!!', wrongShape, '']) {
+    const res = await call(token, { path: `/api/memories/audit?cursor=${encodeURIComponent(bad)}` });
+    assert.equal(res.status, 400, `cursor ${JSON.stringify(bad)} must be rejected`);
+    const body = await res.json();
+    assert.equal(body.error, 'invalid_input');
+  }
+});
