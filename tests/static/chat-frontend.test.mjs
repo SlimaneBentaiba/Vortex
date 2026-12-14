@@ -189,7 +189,7 @@ test('stable model error codes are forwarded and shown with distinct messages', 
 
 // ---- createChat tests ----
 
-import { createChat } from '../../public/js/ui/chat.js';
+import { createChat, textDirection } from '../../public/js/ui/chat.js';
 
 test('createChat addUserMessage appends a user message', () => {
   const log = createMockElement();
@@ -724,6 +724,88 @@ test('settings UI shows signed-in/out states, memory link, and sign out', async 
   assert.match(root.querySelector('.settings-account').textContent, /Not signed in/);
   assert.equal(signOutButton.hidden, true);
   assert.equal(memoryButton.disabled, true);
+});
+
+// ---- R3 Task 4: per-message right-to-left layout ----
+
+test('each message takes the direction of its own text', () => {
+  assert.equal(textDirection('غداً عندي موعد'), 'rtl');
+  assert.equal(textDirection('Good morning'), 'ltr');
+  assert.equal(textDirection('OK يا صديقي'), 'ltr', 'first strong character wins');
+  assert.equal(textDirection('1234 2026'), 'ltr');
+  assert.equal(textDirection(''), 'ltr');
+
+  const log = createMockElement();
+  const chat = createChat({ log, emptyState: createMockElement() });
+  chat.addUserMessage('غداً عندي موعد');
+  chat.addAssistantMessage('غداً عندك موعد مع الطبيب.');
+  assert.equal(log.children[0].dir, 'rtl');
+  assert.equal(log.children[1].dir, 'rtl');
+
+  const logEn = createMockElement();
+  const chatEn = createChat({ log: logEn, emptyState: createMockElement() });
+  chatEn.addUserMessage('Tomorrow I have an appointment.');
+  assert.equal(logEn.children[0].dir, 'ltr');
+});
+
+test('the app frame stays left-to-right while messages flip', () => {
+  const html = readFileSync(join(ROOT, 'public/index.html'), 'utf8');
+  assert.match(html, /<html lang="en">/);
+  assert.doesNotMatch(html, /<html[^>]*dir=/);
+});
+
+test('stylesheets use logical properties for right-to-left safety', () => {
+  for (const file of ['public/css/base.css', 'public/css/layout.css', 'public/css/components.css']) {
+    const css = readFileSync(join(ROOT, file), 'utf8');
+    assert.doesNotMatch(css, /(margin|padding|border)-(left|right)\b/, `${file} must not use a physical side`);
+    assert.doesNotMatch(css, /text-align:\s*(left|right)\b/, `${file} must align to start/end`);
+  }
+  const layout = readFileSync(join(ROOT, 'public/css/layout.css'), 'utf8');
+  assert.match(layout, /inset-inline: 0 auto/);
+});
+
+// ---- R3 Task 5: loading and error states ----
+
+test('the loading state shows three dots and announces itself', () => {
+  const log = createMockElement();
+  const chat = createChat({ log, emptyState: createMockElement() });
+  chat.showLoading();
+
+  const loading = log.querySelector('.chat__loading');
+  assert.ok(loading);
+  assert.equal(loading.getAttribute('role'), 'status');
+  assert.equal(loading.querySelectorAll('.chat__loading-dot').length, 3);
+  assert.equal(log.querySelector('.visually-hidden').textContent, 'VORTEX is thinking…');
+});
+
+test('the reply replaces the loading state instead of stacking on it', () => {
+  const log = createMockElement();
+  const chat = createChat({ log, emptyState: createMockElement() });
+  chat.showLoading();
+  chat.addAssistantMessage('Here is the answer.');
+  assert.equal(log.querySelectorAll('.chat__loading').length, 0);
+  assert.equal(log.querySelectorAll('.message--assistant').length, 1);
+});
+
+test('errors are announced as alerts and keep their own direction', () => {
+  const log = createMockElement();
+  const chat = createChat({ log, emptyState: createMockElement() });
+  chat.addError('Cannot reach the backend.');
+  const error = log.querySelector('.notice--error');
+  assert.equal(error.getAttribute('role'), 'alert');
+  assert.equal(error.dir, 'ltr');
+  assert.equal(log.querySelectorAll('.chat__loading').length, 0);
+});
+
+test('loading dots stop moving when the person asks for less motion', () => {
+  const css = readFileSync(join(ROOT, 'public/css/components.css'), 'utf8');
+  assert.match(css, /@keyframes loading-pulse/);
+  assert.match(css, /\.chat__loading-dot\s*\{/);
+  assert.match(css, /\.notice--error\s*\{/);
+
+  const base = readFileSync(join(ROOT, 'public/css/base.css'), 'utf8');
+  assert.match(base, /prefers-reduced-motion: reduce/);
+  assert.match(base, /animation: none !important/);
 });
 
 test('settings module has no hardcoded email and is wired by main', () => {

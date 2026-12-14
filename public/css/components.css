@@ -12,7 +12,7 @@
   font-weight: 700;
   letter-spacing: 0.22em;
 }
-.sidebar__close { margin-left: auto; }
+.sidebar__close { margin-inline-start: auto; }
 
 /* The logo: three spiral arms. */
 .mark {
@@ -60,7 +60,7 @@
   min-height: 2.75rem;
   padding: 0.5rem 0.75rem;
   border-radius: var(--radius-s);
-  text-align: left;
+  text-align: start;
 }
 
 .nav__item--action {
@@ -75,7 +75,7 @@
 .nav__item--planned { color: var(--ink-soft); }
 
 .tag {
-  margin-left: auto;
+  margin-inline-start: auto;
   padding: 0.05rem 0.5rem;
   border: 1px solid var(--line);
   border-radius: 999px;
@@ -180,11 +180,42 @@
   padding: 0.65rem 0.95rem;
   background: #0d0d0d;
   border: 1px solid var(--line);
-  border-left: 4px solid var(--eddy);
+  border-inline-start: 4px solid var(--eddy);
   border-radius: var(--radius-s);
   color: var(--ink);
   font-size: 0.9375rem;
 }
+
+/* Errors look different from a plain notice and are announced at once. */
+.notice--error {
+  border-inline-start-color: #ff6b6b;
+}
+
+/* Loading state: three pulsing dots. The label is for screen readers only. */
+.chat__loading {
+  display: flex;
+  align-items: center;
+  min-height: 2.75rem;
+  background: transparent;
+  border-style: dashed;
+  border-inline-start-color: var(--line);
+}
+.chat__loading-dots { display: inline-flex; gap: 0.3rem; }
+.chat__loading-dot {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: var(--ink-soft);
+  animation: loading-pulse 1.2s ease-in-out infinite;
+}
+.chat__loading-dot:nth-child(2) { animation-delay: 0.15s; }
+.chat__loading-dot:nth-child(3) { animation-delay: 0.3s; }
+@keyframes loading-pulse {
+  0%, 80%, 100% { opacity: 0.25; }
+  40% { opacity: 1; }
+}
+
+/* A message with dir="rtl" aligns to its own start edge; no extra rule needed. */
 
 /* ---------- Composer ---------- */
 .composer {
@@ -195,7 +226,8 @@
   max-width: var(--column);
   margin-inline: auto;
   margin-bottom: calc(2.25rem + env(safe-area-inset-bottom));
-  padding: 0.5rem 0.55rem 0.5rem 1.2rem;
+  padding-block: 0.5rem;
+  padding-inline: 1.2rem 0.55rem;
   background: linear-gradient(135deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.03));
   backdrop-filter: blur(20px) saturate(160%);
   -webkit-backdrop-filter: blur(20px) saturate(160%);

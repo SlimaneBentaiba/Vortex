@@ -1,5 +1,22 @@
 // Chat log: renders messages. Messages exist only in memory (nothing is saved).
 
+const RTL_CHARS = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
+const LTR_CHARS = /[A-Za-z\u00C0-\u024F\u0400-\u058F]/;
+
+/**
+ * Picks the direction of one message from its first strong character.
+ * The app frame stays left-to-right; only the message text flips.
+ * @param {string} text
+ * @returns {'rtl'|'ltr'}
+ */
+export function textDirection(text) {
+  for (const char of String(text || '')) {
+    if (RTL_CHARS.test(char)) return 'rtl';
+    if (LTR_CHARS.test(char)) return 'ltr';
+  }
+  return 'ltr';
+}
+
 function proposalErrorMessage(error) {
   switch (error) {
     case 'secret_detected':
@@ -43,6 +60,7 @@ export function createChat({ log, emptyState }) {
       removeLoading();
       const el = document.createElement('div');
       el.className = 'message message--user';
+      el.dir = textDirection(text);
       el.textContent = text;
       append(el);
     },
@@ -52,6 +70,7 @@ export function createChat({ log, emptyState }) {
       removeLoading();
       const el = document.createElement('div');
       el.className = 'message message--assistant';
+      el.dir = textDirection(text);
       el.textContent = text;
       if (modelInfo && (modelInfo.provider || modelInfo.model)) {
         const meta = document.createElement('div');
@@ -67,6 +86,8 @@ export function createChat({ log, emptyState }) {
       removeLoading();
       const el = document.createElement('p');
       el.className = 'notice notice--error';
+      el.setAttribute('role', 'alert');
+      el.dir = textDirection(text);
       el.textContent = text;
       append(el);
     },
@@ -157,13 +178,33 @@ export function createChat({ log, emptyState }) {
       append(card);
     },
 
-    /** Show a loading indicator while waiting for a response. */
+    /**
+     * Show the loading state while the reply is in flight: three pulsing dots
+     * plus a screen-reader label. The dots are decorative; the label carries
+     * the meaning. Motion stops under prefers-reduced-motion (base.css).
+     */
     showLoading() {
       removeLoading();
-      const el = document.createElement('p');
+      const el = document.createElement('div');
       el.className = 'notice chat__loading';
-      el.textContent = 'VORTEX is thinking…';
+      el.setAttribute('role', 'status');
       el.setAttribute('aria-live', 'polite');
+
+      const dots = document.createElement('span');
+      dots.className = 'chat__loading-dots';
+      dots.setAttribute('aria-hidden', 'true');
+      for (let i = 0; i < 3; i += 1) {
+        const dot = document.createElement('span');
+        dot.className = 'chat__loading-dot';
+        dots.append(dot);
+      }
+
+      const label = document.createElement('span');
+      label.className = 'visually-hidden';
+      label.textContent = 'VORTEX is thinking…';
+
+      el.append(dots);
+      el.append(label);
       append(el);
     },
 

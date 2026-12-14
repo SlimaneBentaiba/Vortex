@@ -80,7 +80,7 @@ button, textarea { font: inherit; color: inherit; }
 
 .skip-link {
   position: absolute;
-  left: 0.75rem;
+  inset-inline-start: 0.75rem;
   top: -4rem;
   z-index: 100;
   padding: 0.6rem 0.9rem;
