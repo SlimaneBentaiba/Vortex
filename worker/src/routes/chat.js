@@ -9,6 +9,7 @@ import { createMemoryService } from '../memory/service.js';
 import { createD1Repository } from '../memory/repositories/d1.js';
 import { json, readJsonBody } from '../lib/http.js';
 import { requireAuth, __setActorIdentity } from '../lib/auth.js';
+import { consumeChatRateLimit } from '../lib/chat-rate-limit.js';
 import { runAgent } from '../ai/agent-core.js';
 import { createTaskRepository } from '../ai/task-repository.js';
 import { detectMemoryProposal } from '../ai/memory-proposal.js';
@@ -121,6 +122,20 @@ export async function handleChat(request, env) {
   const userId = auth.user.uid;
   const requestId = crypto.randomUUID();
   const actor = { kind: 'agent', agent: 'core', userId, requestId };
+
+  // ---- Per-user rate limit (in-memory, per isolate) ----
+  const rateLimit = consumeChatRateLimit(userId);
+  if (!rateLimit.allowed) {
+    return json(
+      {
+        error: 'rate_limit_exceeded',
+        message: 'Too many chat messages. Please slow down and try again later.',
+        retryAfter: rateLimit.retryAfter,
+      },
+      429,
+      { 'Retry-After': String(rateLimit.retryAfter) },
+    );
+  }
 
   // ---- Content type ----
   const contentType = request.headers.get('content-type') || '';

@@ -10,6 +10,7 @@ import worker from '../../worker/src/index.js';
 import * as chatRoute from '../../worker/src/routes/chat.js';
 import { resetKeyCache } from '../../worker/src/lib/jwt.js';
 import { resetRateLimits } from '../../worker/src/lib/rate-limit.js';
+import { resetChatRateLimits } from '../../worker/src/lib/chat-rate-limit.js';
 import { startLocalD1, d1Available } from '../d1/d1-env.mjs';
 
 const PROJECT = 'test-project';
@@ -72,6 +73,7 @@ after(async () => {
 beforeEach(async () => {
   resetKeyCache();
   resetRateLimits();
+  resetChatRateLimits();
   jwksKeys = [KEY_A.jwk];
   jwksFail = false;
   globalThis.fetch = async (url) => {
@@ -668,6 +670,59 @@ test('long remember content is truncated to a bounded proposal', { skip: d1Skip 
   assert.equal(body.memoryProposal.type, 'personal');
   assert.ok(body.memoryProposal.content.length <= 500);
   assert.ok(body.memoryProposal.title.length <= 80);
+});
+
+// ---- Per-user chat rate limit (R1 Task 10) ----
+
+test('chat rate limiter enforces per-minute and per-day fixed windows', async () => {
+  const { consumeChatRateLimit, CHAT_RATE_LIMITS } = await import('../../worker/src/lib/chat-rate-limit.js');
+  assert.deepEqual({ ...CHAT_RATE_LIMITS }, { minute: 20, day: 300 });
+
+  const t0 = 1_000_000;
+  for (let i = 0; i < 20; i += 1) {
+    assert.equal(consumeChatRateLimit('uid-rl-unit', t0 + i).allowed, true);
+  }
+  const blocked = consumeChatRateLimit('uid-rl-unit', t0 + 20);
+  assert.equal(blocked.allowed, false);
+  assert.ok(blocked.retryAfter >= 1 && blocked.retryAfter <= 60);
+  assert.equal(consumeChatRateLimit('uid-rl-other', t0 + 20).allowed, true, 'other users are unaffected');
+  assert.equal(consumeChatRateLimit('uid-rl-unit', t0 + 60_000).allowed, true, 'minute window resets');
+
+  const uid = 'uid-rl-day';
+  const dayStart = t0 + 120_000;
+  let now = dayStart;
+  for (let i = 0; i < 300; i += 1) {
+    assert.equal(consumeChatRateLimit(uid, now).allowed, true, `request ${i + 1} allowed`);
+    now += 60_000; // one per minute, so only the daily cap accumulates
+  }
+  const dayBlocked = consumeChatRateLimit(uid, now);
+  assert.equal(dayBlocked.allowed, false);
+  assert.ok(dayBlocked.retryAfter > 60, 'daily block reports the longer reset');
+  assert.equal(
+    consumeChatRateLimit(uid, dayStart + 24 * 60 * 60 * 1000 + 1).allowed,
+    true,
+    'daily window resets after 24 hours',
+  );
+});
+
+test('chat returns 429 with Retry-After after 20 messages per minute per verified user', async () => {
+  const token = await sign({ payload: { sub: 'uid-rate-a' } });
+  for (let i = 0; i < 20; i += 1) {
+    const res = await call(token, { body: JSON.stringify({ message: `Hello ${i}` }) });
+    assert.notEqual(res.status, 429, `request ${i + 1} must not be rate limited`);
+  }
+
+  const limited = await call(token, { body: JSON.stringify({ message: 'One too many' }) });
+  assert.equal(limited.status, 429);
+  const body = await limited.json();
+  assert.equal(body.error, 'rate_limit_exceeded');
+  const retryAfter = Number(limited.headers.get('Retry-After'));
+  assert.ok(Number.isInteger(retryAfter) && retryAfter >= 1);
+  assert.equal(body.retryAfter, retryAfter);
+
+  const otherToken = await sign({ payload: { sub: 'uid-rate-b' } });
+  const other = await call(otherToken, { body: JSON.stringify({ message: 'Other user' }) });
+  assert.notEqual(other.status, 429, 'limit is per verified uid');
 });
 
 // ---- CORS ----
