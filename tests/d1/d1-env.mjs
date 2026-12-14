@@ -30,7 +30,12 @@ export async function startLocalD1() {
     migrationOutput: output,
     secondRunOutput: second,
     async reset() {
-      for (const table of ['memory_audit', 'memory_relations', 'memories']) await db.prepare(`DELETE FROM ${table}`).run();
+      // Child-first order so foreign keys never block the cleanup.
+      const tables = [
+        'approval_requests', 'task_steps', 'task_runs', 'messages', 'conversations',
+        'memory_audit', 'memory_relations', 'memories',
+      ];
+      for (const table of tables) await db.prepare(`DELETE FROM ${table}`).run();
     },
     async stop() { await proxy.dispose(); rmSync(dir, { recursive: true, force: true }); },
   };
