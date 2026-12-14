@@ -12,12 +12,14 @@ const MIGRATIONS = [
   '0003_agent_runtime_fixes.sql',
   '0004_agent_runtime_limits.sql',
   '0005_agent_runtime_terminal_guards.sql',
+  '0006_planner_schema.sql',
 ];
 
 const TABLES = [
   'memories', 'memory_relations', 'memory_audit',
   'conversations', 'messages',
   'task_runs', 'task_steps', 'approval_requests',
+  'goals', 'tasks', 'events', 'habits', 'habit_entries',
 ];
 
 const INDEXES = [
@@ -28,6 +30,9 @@ const INDEXES = [
   'idx_task_runs_list', 'idx_task_runs_conversation', 'idx_task_runs_idempotency',
   'idx_task_steps_run', 'idx_task_steps_idempotency',
   'idx_approvals_pending', 'idx_approvals_run',
+  'idx_goals_user', 'idx_goals_parent',
+  'idx_tasks_user_date', 'idx_tasks_goal',
+  'idx_events_user_range', 'idx_habits_user',
 ];
 
 const TRIGGERS = [
@@ -69,6 +74,24 @@ const COLUMNS = {
     'user_id', 'id', 'run_id', 'step_id', 'action_type', 'risk_level', 'summary',
     'parameters_json', 'status', 'requested_at', 'expires_at', 'decided_at', 'decided_by',
   ],
+  goals: [
+    'user_id', 'id', 'parent_id', 'level', 'title', 'period_start', 'period_end',
+    'status', 'created_at', 'updated_at',
+  ],
+  tasks: [
+    'user_id', 'id', 'title', 'notes', 'status', 'priority', 'goal_id', 'is_inbox',
+    'scheduled_date', 'start_at', 'ends_at', 'estimate_minutes', 'due_at', 'completed_at',
+    'created_at', 'updated_at',
+  ],
+  events: [
+    'user_id', 'id', 'title', 'starts_at', 'ends_at', 'all_day', 'location', 'goal_id',
+    'recurrence', 'created_at', 'updated_at',
+  ],
+  habits: [
+    'user_id', 'id', 'goal_id', 'title', 'cadence', 'target_per_period', 'status',
+    'created_at', 'updated_at',
+  ],
+  habit_entries: ['user_id', 'habit_id', 'entry_date', 'done_at'],
 };
 
 const namesOf = async (db, type) => {
@@ -139,5 +162,46 @@ if (!d1Available) {
   test('R2: the migrated database has no foreign-key violations', async () => {
     const { results } = await env.db.prepare('PRAGMA foreign_key_check').all();
     assert.deepEqual(results, []);
+  });
+
+  test('R4: planner tables enforce user isolation and value constraints', async () => {
+    const insertGoal = (userId, id, parentId = null) => env.db.prepare(
+      `INSERT INTO goals (user_id, id, parent_id, level, title, period_start, period_end, status, created_at, updated_at)
+       VALUES (?, ?, ?, 'year', 'Goal', '2026-01-01', '2026-12-31', 'active', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
+    ).bind(userId, id, parentId).run();
+
+    await insertGoal('u1', 'g1');
+    await insertGoal('u2', 'g1');
+    // Composite primary key: the same goal id belongs to exactly one user.
+    await assert.rejects(() => insertGoal('u1', 'g1'), /UNIQUE|PRIMARY KEY/i);
+    // A goal cannot be its own parent.
+    await assert.rejects(() => insertGoal('u1', 'g2', 'g2'), /CHECK constraint failed|constraint/i);
+
+    const insertTask = (priority) => env.db.prepare(
+      `INSERT INTO tasks (user_id, id, title, status, priority, is_inbox, created_at, updated_at)
+       VALUES ('u1', 't' || ?, 'Task', 'todo', ?, 0, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
+    ).bind(priority, priority).run();
+    await insertTask(1);
+    await assert.rejects(() => insertTask(4), /CHECK constraint failed|constraint/i);
+    await assert.rejects(() => insertTask(0), /CHECK constraint failed|constraint/i);
+
+    // A task may not reference another user's goal (composite FK).
+    await insertGoal('u1', 'g-private');
+    await assert.rejects(() => env.db.prepare(
+      `INSERT INTO tasks (user_id, id, title, status, goal_id, is_inbox, created_at, updated_at)
+       VALUES ('u2', 't-other', 'Task', 'todo', 'g-private', 0, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
+    ).run(), /FOREIGN KEY constraint failed|constraint/i);
+  });
+
+  test('R4: habit entries are unique per user, habit and date', async () => {
+    await env.db.prepare(
+      `INSERT INTO habits (user_id, id, title, cadence, target_per_period, status, created_at, updated_at)
+       VALUES ('u1', 'h1', 'Train', 'weekly', 3, 'active', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
+    ).run();
+    const entry = () => env.db.prepare(
+      `INSERT INTO habit_entries (user_id, habit_id, entry_date, done_at) VALUES ('u1', 'h1', '2026-01-05', '2026-01-05T10:00:00.000Z')`,
+    ).run();
+    await entry();
+    await assert.rejects(entry, /UNIQUE|PRIMARY KEY/i);
   });
 }
