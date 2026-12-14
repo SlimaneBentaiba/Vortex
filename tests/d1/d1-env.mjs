@@ -32,11 +32,15 @@ export async function startLocalD1() {
     async reset() {
       // Child-first order so foreign keys never block the cleanup.
       const tables = [
-        'habit_entries', 'habits', 'events', 'tasks', 'goals',
+        'habit_entries', 'habits', 'events', 'tasks',
         'approval_requests', 'task_steps', 'task_runs', 'messages', 'conversations',
         'memory_audit', 'memory_relations', 'memories',
       ];
       for (const table of tables) await db.prepare(`DELETE FROM ${table}`).run();
+      // Goals reference their parent with RESTRICT: delete leaves before roots.
+      for (const level of ['day', 'week', 'month', 'year']) {
+        await db.prepare('DELETE FROM goals WHERE level = ?').bind(level).run();
+      }
     },
     async stop() { await proxy.dispose(); rmSync(dir, { recursive: true, force: true }); },
   };
