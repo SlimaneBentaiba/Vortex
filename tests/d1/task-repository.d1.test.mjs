@@ -682,4 +682,166 @@ if (!d1Available) {
     assert.deepEqual(await repo.listApprovalRequests('u2'), []);
     await assert.rejects(() => repo.createTaskStep('u2', { runId: 'r1', description: 'd', type: 'reasoning' }), (e) => e.code === 'not_found');
   });
+
+  // ---- Concurrency and idempotency on real local D1 ----
+
+  const noSqlText = (e) => !/UNIQUE|FOREIGN KEY|constraint|SQLITE|sqlite|task_runs\.|task_steps\./i.test(e.message);
+
+  async function waiting(r, user = 'u1', runId = 'r1', stepId = 's1', runOpts = {}) {
+    await r.createTaskRun(user, { id: runId, objective: 'o', ...runOpts });
+    await r.createTaskStep(user, { id: stepId, runId, description: 'd', type: 'tool_request' });
+    await r.transitionTaskStepStatus(user, stepId, 'waiting_approval');
+  }
+  const approvalInput = (o = {}) => ({ id: 'a1', runId: 'r1', stepId: 's1', actionType: 'x', riskLevel: 'safe_read', summary: 's', ...o });
+
+  test('R2: same idempotency key with the same request yields one run for concurrent callers', async () => {
+    const res = await Promise.allSettled([
+      repo.createTaskRun('u1', { id: 'a', objective: 'plan', idempotencyKey: 'k' }),
+      repo.createTaskRun('u1', { id: 'b', objective: 'plan', idempotencyKey: 'k' }),
+      repo.createTaskRun('u1', { id: 'c', objective: 'plan', idempotencyKey: 'k' }),
+    ]);
+    assert.ok(res.every((r) => r.status === 'fulfilled'), JSON.stringify(res.map((r) => r.reason?.message)));
+    assert.equal(new Set(res.map((r) => r.value.id)).size, 1);
+    assert.equal(await count('task_runs'), 1);
+    const row = await env.db.prepare("SELECT length(request_fingerprint) AS l FROM task_runs WHERE user_id='u1'").first();
+    assert.equal(Number(row.l), 64);
+  });
+
+  test('R2: same idempotency key with a different request is an idempotency_conflict', async () => {
+    await repo.createConversation('u1', { id: 'c1' });
+    const first = await repo.createTaskRun('u1', { id: 'a', objective: 'send email', idempotencyKey: 'k' });
+    for (const diff of [{ objective: 'delete all' }, { maxSteps: 3 }, { conversationId: 'c1' }]) {
+      await assert.rejects(
+        () => repo.createTaskRun('u1', { id: 'x', objective: 'send email', idempotencyKey: 'k', ...diff }),
+        (e) => e.code === 'idempotency_conflict' && noSqlText(e),
+      );
+    }
+    assert.equal(await count('task_runs'), 1);
+    assert.equal((await repo.findTaskRunByIdempotencyKey('u1', 'k')).id, first.id);
+    assert.equal(await repo.findTaskRunByIdempotencyKey('u2', 'k'), null);
+  });
+
+  test('R2: concurrent same key with different requests lets exactly one win', async () => {
+    const res = await Promise.allSettled([
+      repo.createTaskRun('u1', { id: 'a', objective: 'one', idempotencyKey: 'k' }),
+      repo.createTaskRun('u1', { id: 'b', objective: 'two', idempotencyKey: 'k' }),
+      repo.createTaskRun('u1', { id: 'c', objective: 'three', idempotencyKey: 'k' }),
+    ]);
+    const ok = res.filter((r) => r.status === 'fulfilled');
+    assert.equal(ok.length, 1);
+    for (const bad of res.filter((r) => r.status === 'rejected')) {
+      assert.equal(bad.reason.code, 'idempotency_conflict');
+      assert.ok(noSqlText(bad.reason));
+    }
+    assert.equal(await count('task_runs'), 1);
+    assert.equal((await repo.getTaskRun('u1', ok[0].value.id)).objective, ok[0].value.objective);
+  });
+
+  test('R2: concurrent step creation cannot overshoot max_steps', async () => {
+    await repo.createTaskRun('u1', { id: 'r1', objective: 'o', maxSteps: 3 });
+    const res = await Promise.allSettled([0, 1, 2, 3, 4, 5].map((i) =>
+      repo.createTaskStep('u1', { id: `s${i}`, runId: 'r1', stepOrder: i, description: 'd', type: 'reasoning' })));
+    assert.equal(res.filter((r) => r.status === 'fulfilled').length, 3);
+    for (const bad of res.filter((r) => r.status === 'rejected')) assert.equal(bad.reason.code, 'limit_exceeded');
+    const run = await repo.getTaskRun('u1', 'r1');
+    assert.equal(run.stepCount, 3);
+    assert.equal(await count('task_steps'), 3);
+    assert.ok(run.stepCount <= run.maxSteps);
+  });
+
+  test('R2: an idempotent step retry still works after the budget is exhausted', async () => {
+    await repo.createTaskRun('u1', { id: 'r1', objective: 'o', maxSteps: 1 });
+    const first = await repo.createTaskStep('u1', { id: 's1', runId: 'r1', description: 'd', type: 'reasoning', idempotencyKey: 'sk' });
+    const again = await repo.createTaskStep('u1', { id: 's2', runId: 'r1', description: 'd', type: 'reasoning', idempotencyKey: 'sk' });
+    assert.equal(again.id, first.id);
+    assert.equal(await count('task_steps'), 1);
+    assert.equal((await repo.getTaskRun('u1', 'r1')).stepCount, 1);
+  });
+
+  test('R2: concurrent approve/deny lets exactly one decision win', async () => {
+    await waiting(repo);
+    await repo.createApprovalRequest('u1', approvalInput());
+    const res = await Promise.allSettled([
+      repo.decideApprovalRequest('u1', 'a1', 'approved'),
+      repo.decideApprovalRequest('u1', 'a1', 'denied'),
+    ]);
+    const ok = res.filter((r) => r.status === 'fulfilled');
+    assert.equal(ok.length, 1, 'exactly one decision may succeed');
+    const bad = res.find((r) => r.status === 'rejected');
+    assert.equal(bad.reason.code, 'state_conflict');
+    const persisted = await repo.getApprovalRequest('u1', 'a1');
+    assert.equal(persisted.status, ok[0].value.status);
+    assert.equal(persisted.decidedBy, 'u1');
+    assert.notEqual(persisted.status, 'pending');
+  });
+
+  test('R2: concurrent run cancel and step transition leave a consistent state', async () => {
+    await repo.createTaskRun('u1', { id: 'r1', objective: 'o' });
+    await repo.createTaskStep('u1', { id: 's1', runId: 'r1', description: 'd', type: 'reasoning' });
+    await repo.transitionTaskRunStatus('u1', 'r1', 'running');
+
+    const res = await Promise.allSettled([
+      repo.transitionTaskRunStatus('u1', 'r1', 'cancelled'),
+      repo.transitionTaskStepStatus('u1', 's1', 'running'),
+    ]);
+    for (const bad of res.filter((r) => r.status === 'rejected')) {
+      assert.ok(['run_terminal', 'state_conflict'].includes(bad.reason.code), bad.reason.code);
+      assert.ok(noSqlText(bad.reason));
+    }
+    assert.equal((await repo.getTaskRun('u1', 'r1')).status, 'cancelled');
+    assert.ok(['running', 'cancelled', 'pending'].includes((await repo.getTaskStep('u1', 's1')).status));
+    assert.equal(await count('approval_requests'), 0);
+  });
+
+  test('R2: concurrent expire and decide never leave the approval pending', async () => {
+    const clock = { t: NOW };
+    const timed = createTaskRepository(env.db, { now: () => clock.t, newId: nextId });
+    await waiting(timed);
+    await timed.createApprovalRequest('u1', approvalInput({ expiresAt: '2026-12-14T10:01:00.000Z' }));
+
+    clock.t = '2026-12-14T10:02:00.000Z';
+    const res = await Promise.allSettled([
+      timed.decideApprovalRequest('u1', 'a1', 'approved'),
+      timed.expireDueApprovals('u1'),
+    ]);
+    const decided = res[0].status === 'fulfilled';
+    for (const bad of res.filter((r) => r.status === 'rejected')) {
+      assert.ok(['approval_expired', 'state_conflict'].includes(bad.reason.code), bad.reason.code);
+    }
+    const persisted = await timed.getApprovalRequest('u1', 'a1');
+    assert.notEqual(persisted.status, 'pending');
+    assert.equal(persisted.status, decided ? 'approved' : 'expired');
+    if (decided) assert.equal(persisted.decidedBy, 'u1');
+    else assert.equal(persisted.decidedBy, null);
+  });
+
+  test('R2: concurrent decide and run-cancel never leave a decidable approval', async () => {
+    await waiting(repo);
+    await repo.createApprovalRequest('u1', approvalInput());
+    const res = await Promise.allSettled([
+      repo.decideApprovalRequest('u1', 'a1', 'approved'),
+      repo.transitionTaskRunStatus('u1', 'r1', 'cancelled'),
+    ]);
+    for (const bad of res.filter((r) => r.status === 'rejected')) {
+      assert.ok(['run_terminal', 'state_conflict'].includes(bad.reason.code), bad.reason.code);
+    }
+    assert.equal((await repo.getTaskRun('u1', 'r1')).status, 'cancelled');
+    assert.notEqual((await repo.getApprovalRequest('u1', 'a1')).status, 'pending');
+  });
+
+  test('R2: two concurrent conversation deletes detach the run exactly once and stay consistent', async () => {
+    await repo.createConversation('u1', { id: 'c1' });
+    await repo.createTaskRun('u1', { id: 'r1', conversationId: 'c1', objective: 'o' });
+    const res = await Promise.allSettled([
+      repo.deleteConversation('u1', 'c1'),
+      repo.deleteConversation('u1', 'c1'),
+    ]);
+    assert.ok(res.every((r) => r.status === 'fulfilled'));
+    assert.equal(res.filter((r) => r.value === true).length, 1, 'only one delete may report a change');
+    const run = await repo.getTaskRun('u1', 'r1');
+    assert.equal(run.userId, 'u1');
+    assert.equal(run.conversationId, null);
+    const { results } = await env.db.prepare('PRAGMA foreign_key_check').all();
+    assert.deepEqual(results, []);
+  });
 }
