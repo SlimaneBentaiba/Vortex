@@ -295,3 +295,51 @@ test('initComposer setLoading disables send button', () => {
   api.setLoading(false);
   assert.equal(sendButton.disabled, false);
 });
+
+// ---- R1 API client wrappers ----
+
+test('API client exposes conversation and memory wrappers', () => {
+  const client = readFileSync(join(ROOT, 'public/js/api/client.js'), 'utf8');
+  for (const name of [
+    'sendChat',
+    'listConversations',
+    'getConversation',
+    'createConversation',
+    'deleteConversation',
+    'listConversationMessages',
+    'listMemories',
+    'createMemory',
+    'updateMemory',
+    'deleteMemory',
+  ]) {
+    assert.match(client, new RegExp(`export async function ${name}\\(`), `${name} must be exported`);
+  }
+  assert.match(client, /\/api\/conversations/);
+  assert.match(client, /\/api\/memories/);
+  assert.match(client, /encodeURIComponent/);
+});
+
+test('sendChat forwards conversationId and keeps ids from 503 responses', () => {
+  const client = readFileSync(join(ROOT, 'public/js/api/client.js'), 'utf8');
+  const sendChatFn = client.slice(client.indexOf('export async function sendChat'));
+
+  assert.match(sendChatFn, /conversationId/);
+  assert.match(sendChatFn, /body\?\.conversationId/);
+  assert.match(sendChatFn, /body\?\.userMessageId/);
+  assert.match(sendChatFn, /body\?\.assistantMessageId/);
+});
+
+test('sendChat maps 429 with Retry-After', () => {
+  const client = readFileSync(join(ROOT, 'public/js/api/client.js'), 'utf8');
+  assert.match(client, /response\.status === 429/);
+  assert.match(client, /Retry-After/i);
+  assert.match(client, /retryAfter/);
+});
+
+test('memory wrappers send explicit confirmation and version headers', () => {
+  const client = readFileSync(join(ROOT, 'public/js/api/client.js'), 'utf8');
+  assert.match(client, /'X-Confirm': 'true'|"X-Confirm": "true"/);
+  assert.match(client, /'If-Match'|"If-Match"/);
+  assert.match(client, /method: 'PATCH'/);
+  assert.match(client, /\/purge/);
+});
