@@ -330,7 +330,11 @@ export function buildModelMessages({
   ];
 }
 
-/** Keeps the newest history turns that fit; older turns are dropped first. */
+/**
+ * Keeps the newest history turns that fit; older turns are dropped first.
+ * Only user and assistant turns are forwarded: a system turn in the history
+ * would let a client override the VORTEX rules, so it is dropped.
+ */
 function selectRecentHistory(history, budget) {
   if (!Array.isArray(history) || budget <= 0) return [];
   const selected = [];
@@ -338,6 +342,7 @@ function selectRecentHistory(history, budget) {
   for (let i = history.length - 1; i >= 0; i -= 1) {
     const item = history[i];
     if (!item || typeof item.content !== 'string' || typeof item.role !== 'string') continue;
+    if (item.role !== 'user' && item.role !== 'assistant') continue;
     if (used + item.content.length > budget) break;
     selected.unshift({ role: item.role, content: item.content });
     used += item.content.length;
