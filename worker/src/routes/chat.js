@@ -10,10 +10,13 @@ import { createD1Repository } from '../memory/repositories/d1.js';
 import { json, readJsonBody } from '../lib/http.js';
 import { requireAuth, __setActorIdentity } from '../lib/auth.js';
 import { runAgent } from '../ai/agent-core.js';
+import { createTaskRepository } from '../ai/task-repository.js';
 import { AGENT_STATUS, AGENT_ERROR_CODES } from '../ai/contracts.js';
 import { selectModel, PROVIDER_SECRET_ENV } from '../ai/router.js';
 
 const MAX_MESSAGE_LENGTH = 4000;
+const CONVERSATION_ID_RE = /^[A-Za-z0-9_.:-]{1,100}$/;
+const CONVERSATION_TITLE_LENGTH = 60;
 
 const PROVIDER_FAILURE_CODES = new Set([
   AGENT_ERROR_CODES.PROVIDER_TIMEOUT,
@@ -83,6 +86,20 @@ function serverError() {
   return json({ error: 'internal_error', message: 'Chat processing failed.' }, 500);
 }
 
+function conversationNotFound() {
+  return json({ error: 'not_found', message: 'Conversation not found.' }, 404);
+}
+
+function titleFromMessage(message) {
+  return message.trim().replace(/\s+/g, ' ').slice(0, CONVERSATION_TITLE_LENGTH);
+}
+
+function logPersistenceFailure(error) {
+  // Never log message content or raw storage messages.
+  const code = typeof error?.code === 'string' && error.code ? error.code : 'storage_error';
+  console.error('Chat persistence failed:', code);
+}
+
 function unavailable(message) {
   return json({ error: 'unavailable', message }, 503);
 }
@@ -132,12 +149,59 @@ export async function handleChat(request, env) {
     return badRequest(`Message exceeds ${MAX_MESSAGE_LENGTH} characters.`);
   }
 
+  const trimmedMessage = message.trim();
+
+  // ---- Validate optional conversation id ----
+  const requestedConversationId = input.conversationId;
+  if (
+    requestedConversationId !== undefined
+    && requestedConversationId !== null
+    && (typeof requestedConversationId !== 'string' || !CONVERSATION_ID_RE.test(requestedConversationId))
+  ) {
+    return badRequest('conversationId must be a valid id.');
+  }
+
+  // ---- Persist conversation and user message (best effort) ----
+  // A storage problem must not discard a valid model answer (same resilience rule
+  // as context retrieval in R0 task 3). Nothing is logged beyond a stable code.
+  let repo = null;
+  let conversationId = null;
+  let userMessageId = null;
+  if (env?.DB) {
+    try {
+      repo = createTaskRepository(env.DB);
+      if (requestedConversationId) {
+        const existing = await repo.getConversation(userId, requestedConversationId);
+        if (!existing) return conversationNotFound();
+        conversationId = existing.id;
+      } else {
+        const created = await repo.createConversation(userId, {
+          title: titleFromMessage(trimmedMessage),
+        });
+        conversationId = created.id;
+      }
+      const userMessage = await repo.appendMessage(userId, {
+        conversationId,
+        role: 'user',
+        content: trimmedMessage,
+        requestId,
+      });
+      userMessageId = userMessage.id;
+    } catch (error) {
+      logPersistenceFailure(error);
+      repo = null;
+      conversationId = null;
+      userMessageId = null;
+    }
+  }
+
   // ---- Build Agent Core request ----
   const agentRequest = {
     userId,
-    message: message.trim(),
+    message: trimmedMessage,
     requestId,
     capabilities: ['text'],
+    ...(conversationId ? { conversationId } : {}),
   };
 
   // ---- Run Agent Core ----
@@ -151,6 +215,31 @@ export async function handleChat(request, env) {
     });
   } catch {
     return serverError();
+  }
+
+  // ---- Persist the assistant reply ----
+  // Only real answers (completed or clarification) are stored; unavailable/error
+  // fallbacks are not conversation turns.
+  let assistantMessageId = null;
+  if (
+    repo
+    && conversationId
+    && result.response
+    && (result.status === AGENT_STATUS.COMPLETED || result.status === AGENT_STATUS.CLARIFICATION_NEEDED)
+  ) {
+    try {
+      const assistantMessage = await repo.appendMessage(userId, {
+        conversationId,
+        role: 'assistant',
+        content: result.response,
+        provider: result.modelResult?.provider ?? null,
+        model: result.modelResult?.actualModel || result.modelResult?.model || null,
+        requestId: result.requestId || requestId,
+      });
+      assistantMessageId = assistantMessage.id;
+    } catch (error) {
+      logPersistenceFailure(error);
+    }
   }
 
   // ---- Map AgentResult to API response ----
@@ -168,6 +257,9 @@ export async function handleChat(request, env) {
     ok: result.ok,
     requestId: result.requestId,
     status: result.status,
+    ...(conversationId ? { conversationId } : {}),
+    ...(userMessageId ? { userMessageId } : {}),
+    ...(assistantMessageId ? { assistantMessageId } : {}),
     response: result.response || null,
     ...(stableError ? { error: stableError } : {}),
     ...(result.modelResult

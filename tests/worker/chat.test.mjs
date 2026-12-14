@@ -3,13 +3,14 @@
 // Uses mocked JWT keys and no provider credentials — exercises the
 // "no eligible free model" safe fallback path.
 
-import { test, beforeEach, afterEach } from 'node:test';
+import { test, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import worker from '../../worker/src/index.js';
 import * as chatRoute from '../../worker/src/routes/chat.js';
 import { resetKeyCache } from '../../worker/src/lib/jwt.js';
 import { resetRateLimits } from '../../worker/src/lib/rate-limit.js';
+import { startLocalD1, d1Available } from '../d1/d1-env.mjs';
 
 const PROJECT = 'test-project';
 const OWNER = 'owner@example.com';
@@ -57,7 +58,18 @@ const realFetch = globalThis.fetch;
 let jwksKeys;
 let jwksFail;
 
-beforeEach(() => {
+const d1Skip = d1Available ? false : 'Wrangler unavailable; real local D1 not verified';
+let d1;
+
+before(async () => {
+  if (d1Available) d1 = await startLocalD1();
+});
+
+after(async () => {
+  if (d1) await d1.stop();
+});
+
+beforeEach(async () => {
   resetKeyCache();
   resetRateLimits();
   jwksKeys = [KEY_A.jwk];
@@ -70,6 +82,10 @@ beforeEach(() => {
       headers: { 'Cache-Control': 'public, max-age=21600' },
     });
   };
+  if (d1) {
+    await d1.db.prepare('DELETE FROM messages').run();
+    await d1.db.prepare('DELETE FROM conversations').run();
+  }
 });
 
 afterEach(() => {
@@ -114,6 +130,37 @@ async function assertRejected(res, status, error) {
   assert.equal(body.error, error);
   assert.deepEqual(Object.keys(body).sort(), ['error', 'message']);
   assert.doesNotMatch(JSON.stringify(body), /signature|kid|expired|issuer|audience|jwk|token|stack|provider/i);
+}
+
+function mockGeminiFetch(answer) {
+  globalThis.fetch = async (url) => {
+    const href = String(url);
+    if (href.includes('securetoken@system.gserviceaccount.com')) {
+      return new Response(JSON.stringify({ keys: jwksKeys }), {
+        status: 200,
+        headers: { 'Cache-Control': 'public, max-age=21600' },
+      });
+    }
+    if (href.includes('generativelanguage.googleapis.com')) {
+      return new Response(JSON.stringify({
+        candidates: [{
+          content: { parts: [{ text: answer }] },
+          finishReason: 'STOP',
+        }],
+        usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 8, totalTokenCount: 18 },
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    throw new Error(`unexpected outbound fetch: ${href}`);
+  };
+}
+
+async function storedMessages(userId, conversationId) {
+  const result = await d1.db.prepare(
+    `SELECT id, role, content, provider, model, request_id, created_at
+     FROM messages WHERE user_id = ? AND conversation_id = ?
+     ORDER BY created_at ASC, id ASC`,
+  ).bind(userId, conversationId).all();
+  return result.results;
 }
 
 // ---- Success path: valid authenticated chat ----
@@ -413,6 +460,122 @@ test('context retrieval does not expose restricted or sensitive memories to the 
   // No eligible model means no model call, so no memory is exposed.
   // The response should be the safe fallback, not memory content.
   assert.match(body.response, /eligible|free/i);
+});
+
+// ---- Message persistence (R1 Task 2) ----
+
+test('chat creates a conversation and persists user + assistant messages', { skip: d1Skip }, async () => {
+  const token = await sign({ payload: { sub: 'uid-user-a' } });
+  const answer = 'Hello from the model.';
+  mockGeminiFetch(answer);
+  const res = await call(token, {
+    env: { ...ENV, DB: d1.db, GEMINI_API_KEY: 'test-gemini-key' },
+    body: JSON.stringify({ message: 'First   message' }),
+  });
+
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.ok, true);
+  assert.ok(body.conversationId.startsWith('conv_'));
+  assert.ok(body.userMessageId.startsWith('msg_'));
+  assert.ok(body.assistantMessageId.startsWith('msg_'));
+
+  const conv = await d1.db.prepare('SELECT title FROM conversations WHERE user_id = ? AND id = ?')
+    .bind('uid-user-a', body.conversationId).first();
+  assert.equal(conv.title, 'First message');
+
+  const messages = await storedMessages('uid-user-a', body.conversationId);
+  assert.equal(messages.length, 2);
+  assert.deepEqual(messages.map((m) => m.role), ['user', 'assistant']);
+  assert.deepEqual(messages.map((m) => m.content), ['First   message', answer]);
+  assert.equal(messages[0].provider, null);
+  assert.equal(messages[1].provider, 'gemini');
+  assert.ok(messages[1].model);
+  assert.equal(messages[1].request_id, body.requestId);
+});
+
+test('follow-up messages append to the same conversation without changing its title', { skip: d1Skip }, async () => {
+  const token = await sign({ payload: { sub: 'uid-user-a' } });
+  mockGeminiFetch('Answer one.');
+  const first = await (await call(token, {
+    env: { ...ENV, DB: d1.db, GEMINI_API_KEY: 'test-gemini-key' },
+    body: JSON.stringify({ message: 'First topic' }),
+  })).json();
+
+  mockGeminiFetch('Answer two.');
+  const secondRes = await call(token, {
+    env: { ...ENV, DB: d1.db, GEMINI_API_KEY: 'test-gemini-key' },
+    body: JSON.stringify({ message: 'Second topic', conversationId: first.conversationId }),
+  });
+  assert.equal(secondRes.status, 200);
+  const second = await secondRes.json();
+  assert.equal(second.conversationId, first.conversationId);
+
+  const messages = await storedMessages('uid-user-a', first.conversationId);
+  assert.deepEqual(messages.map((m) => m.content), ['First topic', 'Answer one.', 'Second topic', 'Answer two.']);
+  const conv = await d1.db.prepare('SELECT title FROM conversations WHERE user_id = ? AND id = ?')
+    .bind('uid-user-a', first.conversationId).first();
+  assert.equal(conv.title, 'First topic');
+});
+
+test('foreign or missing conversationId is rejected with 404 and no message is written', { skip: d1Skip }, async () => {
+  const tokenA = await sign({ payload: { sub: 'uid-user-a' } });
+  const tokenB = await sign({ payload: { sub: 'uid-user-b' } });
+  mockGeminiFetch('Owner answer.');
+  const created = await (await call(tokenA, {
+    env: { ...ENV, DB: d1.db, GEMINI_API_KEY: 'test-gemini-key' },
+    body: JSON.stringify({ message: 'Owner topic' }),
+  })).json();
+
+  mockGeminiFetch('Intruder answer.');
+  const foreign = await call(tokenB, {
+    env: { ...ENV, DB: d1.db, GEMINI_API_KEY: 'test-gemini-key' },
+    body: JSON.stringify({ message: 'Intruder topic', conversationId: created.conversationId }),
+  });
+  await assertRejected(foreign, 404, 'not_found');
+
+  const missing = await call(tokenA, {
+    env: { ...ENV, DB: d1.db, GEMINI_API_KEY: 'test-gemini-key' },
+    body: JSON.stringify({ message: 'Missing topic', conversationId: 'conv_does_not_exist' }),
+  });
+  await assertRejected(missing, 404, 'not_found');
+
+  const rows = await d1.db.prepare('SELECT COUNT(*) AS n FROM messages WHERE conversation_id = ?')
+    .bind(created.conversationId).first();
+  assert.equal(Number(rows.n), 2, 'only the owner first turn is stored');
+});
+
+test('model unavailability persists the user message but no assistant row', { skip: d1Skip }, async () => {
+  const token = await sign({ payload: { sub: 'uid-user-a' } });
+  const res = await call(token, {
+    env: { ...ENV, DB: d1.db },
+    body: JSON.stringify({ message: 'Keep this even if the model fails' }),
+  });
+
+  assert.equal(res.status, 503);
+  const body = await res.json();
+  assert.equal(body.status, 'unavailable');
+  assert.ok(body.conversationId.startsWith('conv_'));
+  assert.ok(body.userMessageId.startsWith('msg_'));
+  assert.equal(body.assistantMessageId, undefined);
+
+  const messages = await storedMessages('uid-user-a', body.conversationId);
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].role, 'user');
+  assert.equal(messages[0].content, 'Keep this even if the model fails');
+});
+
+test('invalid conversationId is rejected before any database work', { skip: d1Skip }, async () => {
+  const token = await sign({ payload: { sub: 'uid-user-a' } });
+  for (const conversationId of ['bad id', 123, '']) {
+    const res = await call(token, {
+      env: { ...ENV, DB: d1.db, GEMINI_API_KEY: 'test-gemini-key' },
+      body: JSON.stringify({ message: 'Hello', conversationId }),
+    });
+    await assertRejected(res, 400, 'invalid_input');
+  }
+  const rows = await d1.db.prepare('SELECT COUNT(*) AS n FROM messages').first();
+  assert.equal(Number(rows.n), 0);
 });
 
 // ---- CORS ----
