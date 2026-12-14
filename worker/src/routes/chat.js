@@ -11,6 +11,7 @@ import { json, readJsonBody } from '../lib/http.js';
 import { requireAuth, __setActorIdentity } from '../lib/auth.js';
 import { runAgent } from '../ai/agent-core.js';
 import { createTaskRepository } from '../ai/task-repository.js';
+import { detectMemoryProposal } from '../ai/memory-proposal.js';
 import { AGENT_STATUS, AGENT_ERROR_CODES } from '../ai/contracts.js';
 import { selectModel, PROVIDER_SECRET_ENV } from '../ai/router.js';
 
@@ -150,6 +151,7 @@ export async function handleChat(request, env) {
   }
 
   const trimmedMessage = message.trim();
+  const memoryProposal = detectMemoryProposal(trimmedMessage);
 
   // ---- Validate optional conversation id ----
   const requestedConversationId = input.conversationId;
@@ -266,6 +268,7 @@ export async function handleChat(request, env) {
     ...(conversationId ? { conversationId } : {}),
     ...(userMessageId ? { userMessageId } : {}),
     ...(assistantMessageId ? { assistantMessageId } : {}),
+    ...(memoryProposal ? { memoryProposal } : {}),
     response: result.response || null,
     ...(stableError ? { error: stableError } : {}),
     ...(result.modelResult

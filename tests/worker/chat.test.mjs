@@ -578,6 +578,98 @@ test('invalid conversationId is rejected before any database work', { skip: d1Sk
   assert.equal(Number(rows.n), 0);
 });
 
+// ---- "Remember that ..." proposals (R1 Task 7) ----
+
+test('explicit "remember that" returns a bounded proposal without storing a memory', { skip: d1Skip }, async () => {
+  const token = await sign({ payload: { sub: 'uid-user-a' } });
+  mockGeminiFetch('Noted. Review the proposal to save it.');
+  const res = await call(token, {
+    env: { ...ENV, DB: d1.db, GEMINI_API_KEY: 'test-gemini-key' },
+    body: JSON.stringify({ message: 'Remember that my birthday is May 5' }),
+  });
+
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.deepEqual(body.memoryProposal, {
+    type: 'personal',
+    title: 'my birthday is May 5',
+    content: 'my birthday is May 5',
+  });
+
+  const memories = await d1.db.prepare('SELECT COUNT(*) AS n FROM memories WHERE user_id = ?')
+    .bind('uid-user-a').first();
+  assert.equal(Number(memories.n), 0, 'nothing is stored before confirmation');
+
+  const messages = await storedMessages('uid-user-a', body.conversationId);
+  assert.equal(messages.length, 2, 'the chat turn itself is still saved');
+});
+
+test('Arabic explicit remember phrase returns a proposal', { skip: d1Skip }, async () => {
+  const token = await sign({ payload: { sub: 'uid-user-a' } });
+  mockGeminiFetch('تم.');
+  const res = await call(token, {
+    env: { ...ENV, DB: d1.db, GEMINI_API_KEY: 'test-gemini-key' },
+    body: JSON.stringify({ message: 'تذكر أن عيد ميلادي في 5 مايو' }),
+  });
+
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.deepEqual(body.memoryProposal, {
+    type: 'personal',
+    title: 'عيد ميلادي في 5 مايو',
+    content: 'عيد ميلادي في 5 مايو',
+  });
+});
+
+test('remember questions and secret-like content never produce proposals', { skip: d1Skip }, async () => {
+  const token = await sign({ payload: { sub: 'uid-user-a' } });
+  mockGeminiFetch('Answer.');
+
+  for (const message of [
+    'Do you remember that my birthday is May 5?',
+    'What do you remember about my birthday?',
+    'هل تتذكر أن عيد ميلادي في 5 مايو؟',
+    'Remember that my birthday is May 5?',
+  ]) {
+    const res = await call(token, {
+      env: { ...ENV, DB: d1.db, GEMINI_API_KEY: 'test-gemini-key' },
+      body: JSON.stringify({ message }),
+    });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.memoryProposal, undefined, `no proposal for: ${message}`);
+  }
+
+  const secretMessage = 'Remember that my password is hunter2';
+  const secretRes = await call(token, {
+    env: { ...ENV, DB: d1.db, GEMINI_API_KEY: 'test-gemini-key' },
+    body: JSON.stringify({ message: secretMessage }),
+  });
+  assert.equal(secretRes.status, 200);
+  const secretBody = await secretRes.json();
+  assert.equal(secretBody.memoryProposal, undefined);
+  assert.doesNotMatch(JSON.stringify(secretBody), /hunter2/);
+
+  const memories = await d1.db.prepare('SELECT COUNT(*) AS n FROM memories WHERE user_id = ?')
+    .bind('uid-user-a').first();
+  assert.equal(Number(memories.n), 0);
+});
+
+test('long remember content is truncated to a bounded proposal', { skip: d1Skip }, async () => {
+  const token = await sign({ payload: { sub: 'uid-user-a' } });
+  mockGeminiFetch('Noted.');
+  const res = await call(token, {
+    env: { ...ENV, DB: d1.db, GEMINI_API_KEY: 'test-gemini-key' },
+    body: JSON.stringify({ message: `Remember that ${'x'.repeat(900)}` }),
+  });
+
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.memoryProposal.type, 'personal');
+  assert.ok(body.memoryProposal.content.length <= 500);
+  assert.ok(body.memoryProposal.title.length <= 80);
+});
+
 // ---- CORS ----
 
 test('CORS preflight returns 204 with allow headers for allowed origins', async () => {
