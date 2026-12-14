@@ -13,6 +13,7 @@ const MIGRATIONS = [
   '0004_agent_runtime_limits.sql',
   '0005_agent_runtime_terminal_guards.sql',
   '0006_planner_schema.sql',
+  '0007_notifications.sql',
 ];
 
 const TABLES = [
@@ -20,6 +21,7 @@ const TABLES = [
   'conversations', 'messages',
   'task_runs', 'task_steps', 'approval_requests',
   'goals', 'tasks', 'events', 'habits', 'habit_entries',
+  'notification_settings', 'push_subscriptions', 'notification_log', 'notification_proposals',
 ];
 
 const INDEXES = [
@@ -33,6 +35,7 @@ const INDEXES = [
   'idx_goals_user', 'idx_goals_parent',
   'idx_tasks_user_date', 'idx_tasks_goal',
   'idx_events_user_range', 'idx_habits_user',
+  'idx_push_subscriptions_user', 'idx_notification_log_user_date', 'idx_notification_proposals_user',
 ];
 
 const TRIGGERS = [
@@ -92,6 +95,21 @@ const COLUMNS = {
     'created_at', 'updated_at',
   ],
   habit_entries: ['user_id', 'habit_id', 'entry_date', 'done_at'],
+  notification_settings: [
+    'user_id', 'timezone', 'briefing_enabled', 'briefing_weekday_times', 'briefing_sections',
+    'weekly_review_enabled', 'weekly_review_time', 'monthly_review_enabled', 'yearly_review_enabled',
+    'review_time', 'daily_cap', 'quiet_start', 'quiet_end', 'weather_place', 'weather_lat',
+    'weather_lon', 'created_at', 'updated_at',
+  ],
+  push_subscriptions: [
+    'user_id', 'id', 'endpoint', 'p256dh', 'auth', 'user_agent', 'created_at', 'updated_at',
+    'last_success_at', 'failure_count', 'disabled_at',
+  ],
+  notification_log: ['user_id', 'id', 'kind', 'local_date', 'slot', 'dedupe_key', 'status', 'sent_at', 'created_at'],
+  notification_proposals: [
+    'user_id', 'id', 'task_id', 'kind', 'from_date', 'to_date', 'reason', 'status',
+    'created_at', 'updated_at',
+  ],
 };
 
 const namesOf = async (db, type) => {
@@ -118,7 +136,7 @@ if (!d1Available) {
   before(async () => { env = await startLocalD1(); });
   after(async () => { await env?.stop(); });
 
-  test('R2: 0001 -> 0005 are recorded once and a second apply is a no-op', async () => {
+  test('R2: every migration 0001 -> 0007 is recorded once and a second apply is a no-op', async () => {
     const { results } = await env.db.prepare('SELECT name FROM d1_migrations ORDER BY id').all();
     assert.deepEqual(results.map((row) => row.name), MIGRATIONS);
     assert.match(env.secondRunOutput, /No migrations to apply|no migrations|up to date/i);
@@ -130,7 +148,7 @@ if (!d1Available) {
     assert.ok(!tables.some((name) => name.startsWith('_bak_')), `backup tables must be dropped: ${tables.join(', ')}`);
   });
 
-  test('R2: every table has all columns declared by 0001 -> 0005', async () => {
+  test('R2: every table has all columns declared by 0001 -> 0007', async () => {
     for (const [table, expected] of Object.entries(COLUMNS)) {
       const actual = await columnsOf(env.db, table);
       for (const column of expected) assert.ok(actual.includes(column), `${table}.${column} must exist`);
@@ -191,6 +209,78 @@ if (!d1Available) {
       `INSERT INTO tasks (user_id, id, title, status, goal_id, is_inbox, created_at, updated_at)
        VALUES ('u2', 't-other', 'Task', 'todo', 'g-private', 0, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
     ).run(), /FOREIGN KEY constraint failed|constraint/i);
+  });
+
+  test('R5: notification settings default to the approved schedule and reject invalid values', async () => {
+    const insert = (userId, column = null, value = null) => env.db.prepare(
+      `INSERT INTO notification_settings (user_id, created_at, updated_at${column ? `, ${column}` : ''})
+       VALUES (?, '2026-12-14T00:00:00.000Z', '2026-12-14T00:00:00.000Z'${column ? ', ?' : ''})`,
+    ).bind(userId, ...(column ? [value] : [])).run();
+
+    await insert('u1');
+    const row = await env.db.prepare('SELECT * FROM notification_settings WHERE user_id = ?').bind('u1').first();
+    assert.equal(row.timezone, 'Africa/Algiers');
+    assert.equal(row.briefing_enabled, 1);
+    assert.equal(row.daily_cap, 4);
+    assert.equal(row.quiet_start, '22:00');
+    assert.equal(row.quiet_end, '06:00');
+    assert.equal(row.weekly_review_time, '18:00');
+    assert.equal(JSON.parse(row.briefing_weekday_times)['6'], '06:00');
+    assert.deepEqual(JSON.parse(row.briefing_sections), ['priorities', 'events', 'habits', 'weather', 'inbox']);
+
+    await assert.rejects(() => insert('u1'), /UNIQUE|PRIMARY KEY/i, 'one settings row per user');
+    await assert.rejects(() => insert('u2', 'daily_cap', 0), /CHECK constraint failed|constraint/i);
+    await assert.rejects(() => insert('u3', 'daily_cap', 21), /CHECK constraint failed|constraint/i);
+    await assert.rejects(() => insert('u4', 'briefing_sections', 'not-json'), /CHECK constraint failed|constraint/i);
+  });
+
+  test('R5: push endpoints are unique per user and failures start at zero', async () => {
+    const insert = (userId, id, endpoint) => env.db.prepare(
+      `INSERT INTO push_subscriptions (user_id, id, endpoint, p256dh, auth, created_at, updated_at)
+       VALUES (?, ?, ?, 'p256dh', 'auth', '2026-12-14T00:00:00.000Z', '2026-12-14T00:00:00.000Z')`,
+    ).bind(userId, id, endpoint).run();
+
+    await insert('u1', 's1', 'https://push.example/abc');
+    await assert.rejects(() => insert('u1', 's2', 'https://push.example/abc'), /UNIQUE|PRIMARY KEY/i);
+    await insert('u2', 's3', 'https://push.example/abc');
+    const row = await env.db.prepare("SELECT failure_count, disabled_at FROM push_subscriptions WHERE user_id = 'u1' AND id = 's1'").first();
+    assert.equal(row.failure_count, 0);
+    assert.equal(row.disabled_at, null);
+  });
+
+  test('R5: the send log stops duplicate sends per user and per dedupe key', async () => {
+    const insert = (userId, id, dedupeKey, kind = 'briefing') => env.db.prepare(
+      `INSERT INTO notification_log (user_id, id, kind, local_date, slot, dedupe_key, status, sent_at, created_at)
+       VALUES (?, ?, ?, '2026-12-14', '06:00', ?, 'sent', '2026-12-14T05:00:00.000Z', '2026-12-14T05:00:00.000Z')`,
+    ).bind(userId, id, kind, dedupeKey).run();
+
+    await insert('u1', 'n1', 'briefing:2026-12-14:06:00');
+    await assert.rejects(() => insert('u1', 'n2', 'briefing:2026-12-14:06:00'), /UNIQUE|PRIMARY KEY/i);
+    await insert('u2', 'n3', 'briefing:2026-12-14:06:00');
+    await assert.rejects(() => insert('u1', 'n4', 'x', 'spam'), /CHECK constraint failed|constraint/i);
+    await assert.rejects(() => insert('u1', 'n5', 'y', 'briefing').then(() => env.db.prepare(
+      "UPDATE notification_log SET status = 'unknown' WHERE user_id = 'u1' AND id = 'n5'",
+    ).run()), /CHECK constraint failed|constraint/i);
+  });
+
+  test('R5: proposals are user scoped and disappear with their task', async () => {
+    await env.db.prepare(
+      `INSERT INTO tasks (user_id, id, title, status, is_inbox, created_at, updated_at)
+       VALUES ('u1', 't1', 'Train', 'todo', 0, '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')`,
+    ).run();
+    const insert = (userId, id) => env.db.prepare(
+      `INSERT INTO notification_proposals (user_id, id, task_id, kind, from_date, to_date, reason, created_at, updated_at)
+       VALUES (?, ?, 't1', 'reschedule', '2026-12-14', '2026-12-19', 'missed twice', '2026-12-14T00:00:00.000Z', '2026-12-14T00:00:00.000Z')`,
+    ).bind(userId, id).run();
+
+    await insert('u1', 'p1');
+    await assert.rejects(() => insert('u2', 'p2'), /FOREIGN KEY constraint failed|constraint/i, 'cross-user task reference');
+    await assert.rejects(() => insert('u1', 'p3').then(() => env.db.prepare(
+      "UPDATE notification_proposals SET to_date = '2026-12-14' WHERE user_id = 'u1' AND id = 'p3'",
+    ).run()), /CHECK constraint failed|constraint/i);
+    await env.db.prepare("DELETE FROM tasks WHERE user_id = 'u1' AND id = 't1'").run();
+    const row = await env.db.prepare("SELECT COUNT(*) AS n FROM notification_proposals WHERE user_id = 'u1'").first();
+    assert.equal(Number(row.n), 0);
   });
 
   test('R4: habit entries are unique per user, habit and date', async () => {
