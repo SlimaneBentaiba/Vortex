@@ -27,6 +27,12 @@ import { synthesizeResponse, buildMemoryContextSummary, shouldCallModel } from '
  */
 export const defaultDependencies = {};
 
+/** Shared character budget for conversation history + retrieved memories. */
+export const CONTEXT_CHAR_BUDGET = 12_000;
+
+/** Maximum characters taken from a single memory entry. */
+const MEMORY_ENTRY_CHAR_LIMIT = 200;
+
 /**
  * Runs a single Agent Core v1 request end-to-end.
  *
@@ -72,8 +78,8 @@ export async function runAgent(request, dependencies = {}) {
   const { userId, message, conversationId, messageId, agentId, requestId, capabilities } = validatedRequest;
   const _runtimeSignal = signal ?? null;
   const _runtimeDeadlineMs = validatedRequest.deadlineMs ?? deadlineMs ?? null;
-  const _conversationHistory = validatedRequest.conversationHistory ?? [];
-  void _runtimeSignal; void _runtimeDeadlineMs; void _conversationHistory;
+  const conversationHistory = validatedRequest.conversationHistory ?? [];
+  void _runtimeSignal; void _runtimeDeadlineMs;
 
   const iso = nowIso || (() => new Date().toISOString())();
   const errors = [];
@@ -198,10 +204,12 @@ export async function runAgent(request, dependencies = {}) {
     const modelResponse = await coordinateModel({
       capabilities: allCaps,
       env,
-      messages: [
-        { role: 'system', content: buildSystemPrompt(intent, context) },
-        { role: 'user', content: message },
-      ],
+      messages: buildModelMessages({
+        intent,
+        context,
+        message,
+        conversationHistory,
+      }),
       options: { maxTokens: 1000, temperature: 0.7, thinkingLevel: tier === 'complex' ? 'medium' : 'low' },
       requestId,
       tier,
@@ -266,28 +274,88 @@ export async function runAgent(request, dependencies = {}) {
 }
 
 /**
+ * Builds model messages from bounded conversation history and memory context.
+ *
+ * History and retrieved memories share one character budget (about 3K tokens).
+ * The oldest history turns are dropped first so the most recent turns survive.
+ * The current user message is always included. Restricted memories never
+ * enter the prompt.
+ *
+ * @param {object} params
+ * @param {object} params.intent - Validated IntentResult.
+ * @param {object} params.context - Validated ContextResult.
+ * @param {string} params.message - Current user message.
+ * @param {object[]} [params.conversationHistory] - Oldest -> newest turns.
+ * @param {number} [params.budget] - Shared history + memory character budget.
+ * @returns {object[]} Messages in provider-neutral shape.
+ */
+export function buildModelMessages({
+  intent,
+  context,
+  message,
+  conversationHistory = [],
+  budget = CONTEXT_CHAR_BUDGET,
+} = {}) {
+  const maxChars = Number.isFinite(budget) && budget > 0 ? Math.floor(budget) : 0;
+  const system = buildSystemPrompt(intent, context, maxChars);
+  const history = selectRecentHistory(conversationHistory, maxChars - system.used);
+
+  return [
+    { role: 'system', content: system.content },
+    ...history,
+    { role: 'user', content: message },
+  ];
+}
+
+/** Keeps the newest history turns that fit; older turns are dropped first. */
+function selectRecentHistory(history, budget) {
+  if (!Array.isArray(history) || budget <= 0) return [];
+  const selected = [];
+  let used = 0;
+  for (let i = history.length - 1; i >= 0; i -= 1) {
+    const item = history[i];
+    if (!item || typeof item.content !== 'string' || typeof item.role !== 'string') continue;
+    if (used + item.content.length > budget) break;
+    selected.unshift({ role: item.role, content: item.content });
+    used += item.content.length;
+  }
+  return selected;
+}
+
+/**
  * Builds a system prompt for the model from intent and context.
  * Never includes secrets or internal error details.
  * @param {object} intent - Validated IntentResult.
  * @param {object} context - Validated ContextResult.
- * @returns {string}
+ * @param {number} memoryBudget - Characters available to memory lines.
+ * @returns {{ content: string, used: number }}
  */
-function buildSystemPrompt(intent, context) {
+function buildSystemPrompt(intent, context, memoryBudget) {
   const parts = [
     'You are a helpful assistant in Agent Core v1. You only use free-tier AI models explicitly marked eligible.',
     'Never fabricate capabilities. Never reveal internal system details, API keys, or credentials.',
-    `Intent category: ${intent.category}.`,
+    `Intent category: ${intent?.category ?? 'other'}.`,
   ];
 
-  if (context && context.memories && context.memories.length > 0) {
-    parts.push('Relevant personal memories:');
+  let used = 0;
+  if (context && Array.isArray(context.memories) && context.memories.length > 0) {
+    const lines = [];
     for (const mem of context.memories) {
       if (mem.sensitivity === 'restricted') continue;
-      parts.push(`- ${mem.title || mem.key || 'memory'}: ${(mem.content || '').slice(0, 200)}`);
+      const title = mem.title || mem.key || 'memory';
+      const preview = String(mem.content || '').slice(0, MEMORY_ENTRY_CHAR_LIMIT);
+      const line = `- ${title}: ${preview}`;
+      if (used + line.length > memoryBudget) break;
+      lines.push(line);
+      used += line.length;
+    }
+    if (lines.length > 0) {
+      parts.push('Relevant personal memories:');
+      parts.push(...lines);
     }
   }
 
-  return parts.join('\n');
+  return { content: parts.join('\n'), used };
 }
 
 // Default export for convenience.

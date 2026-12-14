@@ -167,6 +167,7 @@ export async function handleChat(request, env) {
   let repo = null;
   let conversationId = null;
   let userMessageId = null;
+  let conversationHistory = [];
   if (env?.DB) {
     try {
       repo = createTaskRepository(env.DB);
@@ -180,6 +181,9 @@ export async function handleChat(request, env) {
         });
         conversationId = created.id;
       }
+      // Load prior turns before storing the current message so it is not sent twice.
+      const previousMessages = await repo.listMessages(userId, conversationId);
+      conversationHistory = previousMessages.map(({ role, content }) => ({ role, content }));
       const userMessage = await repo.appendMessage(userId, {
         conversationId,
         role: 'user',
@@ -192,6 +196,7 @@ export async function handleChat(request, env) {
       repo = null;
       conversationId = null;
       userMessageId = null;
+      conversationHistory = [];
     }
   }
 
@@ -202,6 +207,7 @@ export async function handleChat(request, env) {
     requestId,
     capabilities: ['text'],
     ...(conversationId ? { conversationId } : {}),
+    conversationHistory,
   };
 
   // ---- Run Agent Core ----

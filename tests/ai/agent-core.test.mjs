@@ -4,7 +4,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { runAgent } from '../../worker/src/ai/agent-core.js';
+import { runAgent, buildModelMessages, CONTEXT_CHAR_BUDGET } from '../../worker/src/ai/agent-core.js';
 import { AGENT_STATUS, AGENT_ERROR_CODES } from '../../worker/src/ai/contracts.js';
 
 const ACTOR_USER = { userId: 'user_1', kind: 'user' };
@@ -187,4 +187,111 @@ test('model-coordinator analyzeIntent falls back to no_eligible_model with empty
   const result = await analyzeIntent({ message: 'hello', env: EMPTY_ENV });
   assert.equal(result.ok, false);
   assert.equal(result.error.code, AGENT_ERROR_CODES.NO_ELIGIBLE_MODEL);
+});
+
+// ---- Bounded conversation history (R1 Task 3) ----
+
+const QUESTION_INTENT = {
+  category: 'question',
+  confidence: 0.9,
+  objective: 'Follow-up question',
+  mainTask: null,
+  entities: [],
+  requiredCapabilities: ['text'],
+  memoryRelevant: false,
+  toolsMayBeRequired: false,
+  clarificationNeeded: false,
+  clarificationReason: null,
+};
+
+test('buildModelMessages places prior turns before the current user message', () => {
+  const messages = buildModelMessages({
+    intent: QUESTION_INTENT,
+    context: { memories: [] },
+    message: 'And what about Tuesday?',
+    conversationHistory: [
+      { role: 'user', content: 'My meeting is on Monday.' },
+      { role: 'assistant', content: 'Understood: Monday.' },
+    ],
+  });
+
+  assert.deepEqual(messages.map((m) => m.role), ['system', 'user', 'assistant', 'user']);
+  assert.equal(messages[1].content, 'My meeting is on Monday.');
+  assert.equal(messages[2].content, 'Understood: Monday.');
+  assert.equal(messages[3].content, 'And what about Tuesday?');
+});
+
+test('buildModelMessages drops the oldest history first when over budget', () => {
+  const messages = buildModelMessages({
+    intent: QUESTION_INTENT,
+    context: { memories: [] },
+    message: 'current',
+    conversationHistory: [
+      { role: 'user', content: 'a'.repeat(6000) },
+      { role: 'assistant', content: 'b'.repeat(6000) },
+      { role: 'user', content: 'c'.repeat(6000) },
+    ],
+    budget: 12000,
+  });
+
+  const contents = messages.map((m) => m.content);
+  assert.ok(!contents.includes('a'.repeat(6000)), 'oldest message is dropped');
+  assert.ok(contents.includes('b'.repeat(6000)), 'middle message is kept');
+  assert.ok(contents.includes('c'.repeat(6000)), 'newest message is kept');
+  assert.equal(messages.at(-1).content, 'current', 'current message is always included');
+});
+
+test('history and memory share one character budget', () => {
+  const memoryContent = 'm'.repeat(5000);
+  const memory = {
+    id: 'mem_1',
+    type: 'note',
+    key: 'note',
+    title: 'note',
+    content: memoryContent,
+    tags: [],
+    sensitivity: 'normal',
+    trust: 'confirmed',
+  };
+  const messages = buildModelMessages({
+    intent: QUESTION_INTENT,
+    context: { memories: [memory] },
+    message: 'current',
+    conversationHistory: [
+      { role: 'user', content: 'old'.repeat(2500) },
+      { role: 'assistant', content: 'new'.repeat(2500) },
+    ],
+    budget: 6000,
+  });
+
+  const system = messages[0].content;
+  const historyChars = messages
+    .slice(1, -1)
+    .reduce((total, m) => total + m.content.length, 0);
+  const memoryChars = Math.min(200, memoryContent.length);
+  assert.ok(historyChars + memoryChars <= 6000, 'combined prompt context stays within budget');
+  assert.ok(system.includes(memoryContent.slice(0, 200)), 'memory is included within budget');
+  assert.equal(messages.at(-1).content, 'current');
+  assert.equal(CONTEXT_CHAR_BUDGET, 12000);
+});
+
+test('restricted memories never enter the model messages', () => {
+  const messages = buildModelMessages({
+    intent: QUESTION_INTENT,
+    context: {
+      memories: [{
+        id: 'mem_secret',
+        type: 'note',
+        key: 'secret',
+        title: 'secret',
+        content: 'restricted value',
+        tags: [],
+        sensitivity: 'restricted',
+      }],
+    },
+    message: 'current',
+    conversationHistory: [],
+  });
+
+  assert.ok(!messages.some((m) => m.content.includes('restricted value')));
 });
