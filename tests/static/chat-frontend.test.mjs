@@ -411,5 +411,167 @@ test('main wires saved chats, hash restore, and reload persistence', () => {
 test('service worker precaches the conversations UI and bumps the cache version', () => {
   const sw = readFileSync(join(ROOT, 'public/sw.js'), 'utf8');
   assert.match(sw, /'js\/ui\/conversations\.js'/);
-  assert.match(sw, /CACHE_VERSION = 'v5'/);
+  assert.doesNotMatch(sw, /CACHE_VERSION = 'v4'/);
+});
+
+// ---- R1 Task 6: memory screen ----
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+function memoryDoc() {
+  return { createElement: () => createMockButton() };
+}
+
+function makeMemoryApi(items, calls, overrides = {}) {
+  return {
+    async listMemories() {
+      return { ok: true, items: items.map((m) => ({ ...m })), nextCursor: null };
+    },
+    async createMemory(input, options) {
+      calls.push(['create', input, options]);
+      if (overrides.create) return overrides.create(input, options);
+      items.push({
+        id: 'mem_1', type: input.type, title: input.title, content: input.content,
+        updatedAt: 't1', status: 'active',
+      });
+      return { ok: true };
+    },
+    async updateMemory(id, patch, options) {
+      calls.push(['update', id, patch, options]);
+      if (overrides.update) return overrides.update(id, patch, options);
+      items[0] = { ...items[0], ...patch, updatedAt: 't2' };
+      return { ok: true };
+    },
+    async deleteMemory(id) {
+      calls.push(['delete', id]);
+      if (overrides.delete) return overrides.delete(id);
+      items.length = 0;
+      return { ok: true };
+    },
+  };
+}
+
+test('memory screen lists memories after opening from the sidebar', async () => {
+  const { createMemoryUI } = await import('../../public/js/ui/memory.js');
+  const items = [{
+    id: 'mem_1', type: 'knowledge', title: 'First memory', content: 'Body text',
+    updatedAt: '2026-01-01T00:00:00.000Z', status: 'active',
+  }];
+  const mount = createMockElement();
+  const root = createMockElement();
+  const ui = createMemoryUI({
+    mount, root, doc: memoryDoc(),
+    api: makeMemoryApi(items, []),
+    confirm: () => true,
+  });
+
+  const openButton = mount.querySelector('.memory-open');
+  assert.ok(openButton, 'sidebar exposes a Memory button');
+  assert.equal(openButton.textContent, 'Memory');
+  openButton.dispatchEvent({ type: 'click' });
+  await tick();
+
+  assert.equal(root.querySelectorAll('.memory-item').length, 1);
+  assert.equal(root.querySelector('.memory-item__title').textContent, 'First memory');
+  assert.equal(root.querySelector('.memory-item__content').textContent, 'Body text');
+  ui.close();
+});
+
+test('memory screen adds, edits, and deletes a memory', async () => {
+  const { createMemoryUI } = await import('../../public/js/ui/memory.js');
+  const items = [];
+  const calls = [];
+  const confirmations = [];
+  const mount = createMockElement();
+  const root = createMockElement();
+  const ui = createMemoryUI({
+    mount, root, doc: memoryDoc(),
+    api: makeMemoryApi(items, calls),
+    confirm: (message) => { confirmations.push(message); return true; },
+  });
+  ui.open();
+  await tick();
+
+  const form = root.querySelector('.memory-form');
+  root.querySelector('.memory-type').value = 'knowledge';
+  root.querySelector('.memory-title').value = 'New memory';
+  root.querySelector('.memory-content').value = 'Some content';
+  form.dispatchEvent({ type: 'submit', preventDefault() {} });
+  await tick();
+
+  assert.deepEqual(calls[0], [
+    'create',
+    { type: 'knowledge', title: 'New memory', content: 'Some content' },
+    { confirmed: true },
+  ]);
+  assert.equal(root.querySelectorAll('.memory-item').length, 1);
+  assert.equal(root.querySelector('.memory-title').value, '', 'form resets after save');
+
+  root.querySelector('.memory-item__edit').dispatchEvent({ type: 'click' });
+  assert.equal(root.querySelector('.memory-title').value, 'New memory');
+  assert.equal(root.querySelector('.memory-content').value, 'Some content');
+  root.querySelector('.memory-title').value = 'Updated memory';
+  form.dispatchEvent({ type: 'submit', preventDefault() {} });
+  await tick();
+
+  assert.equal(calls[1][0], 'update');
+  assert.equal(calls[1][1], 'mem_1');
+  assert.deepEqual(calls[1][2], { title: 'Updated memory', content: 'Some content' });
+  assert.equal(calls[1][3].confirmed, true);
+  assert.equal(calls[1][3].expectUpdatedAt, 't1');
+  assert.equal(root.querySelector('.memory-item__title').textContent, 'Updated memory');
+
+  root.querySelector('.memory-item__delete').dispatchEvent({ type: 'click' });
+  await tick();
+  assert.deepEqual(calls[2], ['delete', 'mem_1']);
+  assert.equal(confirmations.length, 1);
+  assert.equal(root.querySelectorAll('.memory-item').length, 0);
+  assert.equal(root.querySelector('.memory-empty').textContent, 'No memories yet.');
+});
+
+test('memory screen surfaces validation and secret rejection errors', async () => {
+  const { createMemoryUI } = await import('../../public/js/ui/memory.js');
+  const items = [];
+  const calls = [];
+  const mount = createMockElement();
+  const root = createMockElement();
+  const ui = createMemoryUI({
+    mount, root, doc: memoryDoc(),
+    api: makeMemoryApi(items, calls, {
+      create: async () => ({ ok: false, error: 'secret_detected' }),
+    }),
+    confirm: () => true,
+  });
+  ui.open();
+  await tick();
+
+  const form = root.querySelector('.memory-form');
+  root.querySelector('.memory-title').value = '';
+  root.querySelector('.memory-content').value = '';
+  form.dispatchEvent({ type: 'submit', preventDefault() {} });
+  await tick();
+  assert.equal(calls.length, 0, 'empty form never calls the API');
+  assert.match(root.querySelector('.memory-status').textContent, /required/i);
+
+  root.querySelector('.memory-title').value = 'A title';
+  root.querySelector('.memory-content').value = 'password: hunter2';
+  form.dispatchEvent({ type: 'submit', preventDefault() {} });
+  await tick();
+  assert.equal(calls.length, 1);
+  const status = root.querySelector('.memory-status');
+  assert.equal(status.hidden, false);
+  assert.match(status.textContent, /secret/i);
+  assert.match(status.className, /notice--error/);
+});
+
+test('main wires the memory screen and service worker precaches it', () => {
+  const main = readFileSync(join(ROOT, 'public/js/main.js'), 'utf8');
+  assert.match(main, /createMemoryUI/);
+  assert.match(main, /listMemories/);
+  assert.match(main, /createMemory/);
+  assert.match(main, /updateMemory/);
+  assert.match(main, /deleteMemory/);
+  const sw = readFileSync(join(ROOT, 'public/sw.js'), 'utf8');
+  assert.match(sw, /'js\/ui\/memory\.js'/);
+  assert.match(sw, /CACHE_VERSION = 'v6'/);
 });

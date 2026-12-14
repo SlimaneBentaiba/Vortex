@@ -9,9 +9,14 @@ import {
   getConversation,
   listConversationMessages,
   deleteConversation,
+  listMemories,
+  createMemory,
+  updateMemory,
+  deleteMemory,
 } from './api/client.js';
 import { createChat } from './ui/chat.js';
 import { createConversationsUI, parseConversationHash, conversationHash } from './ui/conversations.js';
+import { createMemoryUI } from './ui/memory.js';
 import { initComposer } from './ui/composer.js';
 import { initSidebar } from './ui/sidebar.js';
 import { initMicPlaceholder } from './voice/mic-placeholder.js';
@@ -45,6 +50,12 @@ const conversationsUI = createConversationsUI({
   onDelete: (id) => {
     deleteSavedConversation(id);
   },
+});
+
+createMemoryUI({
+  mount: document.querySelector('.nav__list'),
+  root: document.body,
+  api: { listMemories, createMemory, updateMemory, deleteMemory },
 });
 
 function syncConversationHash() {
