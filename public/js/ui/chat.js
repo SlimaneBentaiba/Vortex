@@ -1,5 +1,23 @@
 // Chat log: renders messages. Messages exist only in memory (nothing is saved).
 
+function proposalErrorMessage(error) {
+  switch (error) {
+    case 'secret_detected':
+      return 'That looks like a secret, so it was not saved to memory.';
+    case 'conflict':
+      return 'A similar memory already exists.';
+    case 'invalid_input':
+      return 'That memory could not be saved. Please check its content.';
+    case 'unauthorized':
+    case 'reauth_required':
+      return 'Your session has expired. Please sign in again.';
+    case 'quota_exceeded':
+      return 'Memory limit reached. Delete an old memory first.';
+    default:
+      return 'Could not save that memory. Please try again.';
+  }
+}
+
 /**
  * @param {{ log: HTMLElement, emptyState: HTMLElement }} els
  */
@@ -53,6 +71,92 @@ export function createChat({ log, emptyState }) {
       append(el);
     },
 
+    /**
+     * Add a "remember this?" proposal. Nothing is stored until the person
+     * clicks Confirm; Cancel discards the card locally.
+     */
+    addMemoryProposal(proposal, { onConfirm, onCancel } = {}) {
+      removeLoading();
+      const card = document.createElement('div');
+      card.className = 'memory-proposal';
+
+      const title = document.createElement('p');
+      title.className = 'memory-proposal__title';
+      title.textContent = 'Remember this?';
+
+      const content = document.createElement('p');
+      content.className = 'memory-proposal__content';
+      content.textContent = proposal?.content || proposal?.title || '';
+
+      const actions = document.createElement('div');
+      actions.className = 'memory-proposal__actions';
+
+      const confirmButton = document.createElement('button');
+      confirmButton.type = 'button';
+      confirmButton.className = 'nav__item nav__item--action memory-proposal__confirm';
+      confirmButton.textContent = 'Confirm';
+
+      const cancelButton = document.createElement('button');
+      cancelButton.type = 'button';
+      cancelButton.className = 'nav__item memory-proposal__cancel';
+      cancelButton.textContent = 'Cancel';
+
+      const status = document.createElement('p');
+      status.className = 'notice memory-proposal__status';
+      status.hidden = true;
+      status.setAttribute('role', 'status');
+
+      let busy = false;
+      confirmButton.addEventListener('click', async () => {
+        if (busy) return;
+        busy = true;
+        confirmButton.disabled = true;
+        cancelButton.disabled = true;
+        status.hidden = true;
+
+        try {
+          const result = typeof onConfirm === 'function' ? await onConfirm(proposal) : null;
+          if (result && result.ok) {
+            card.className = 'memory-proposal memory-proposal--saved';
+            confirmButton.remove();
+            cancelButton.remove();
+            status.className = 'notice memory-proposal__status memory-proposal__status--saved';
+            status.hidden = false;
+            status.textContent = 'Saved to memory.';
+            return;
+          }
+
+          busy = false;
+          confirmButton.disabled = false;
+          cancelButton.disabled = false;
+          status.className = 'notice notice--error memory-proposal__status';
+          status.hidden = false;
+          status.textContent = proposalErrorMessage(result && result.error);
+        } catch {
+          busy = false;
+          confirmButton.disabled = false;
+          cancelButton.disabled = false;
+          status.className = 'notice notice--error memory-proposal__status';
+          status.hidden = false;
+          status.textContent = proposalErrorMessage('unreachable');
+        }
+      });
+
+      cancelButton.addEventListener('click', () => {
+        if (busy) return;
+        card.remove();
+        if (typeof onCancel === 'function') onCancel();
+      });
+
+      actions.append(confirmButton);
+      actions.append(cancelButton);
+      card.append(title);
+      card.append(content);
+      card.append(actions);
+      card.append(status);
+      append(card);
+    },
+
     /** Show a loading indicator while waiting for a response. */
     showLoading() {
       removeLoading();
@@ -79,7 +183,7 @@ export function createChat({ log, emptyState }) {
 
     /** Reset to the empty state ("New chat"). */
     clear() {
-      log.querySelectorAll('.message, .notice').forEach((n) => n.remove());
+      log.querySelectorAll('.message, .notice, .memory-proposal').forEach((n) => n.remove());
       emptyState.hidden = false;
     },
   };

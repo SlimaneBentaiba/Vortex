@@ -228,6 +228,19 @@ const composer = initComposer({
         }
         chat.addError(message);
       }
+
+      if (result.memoryProposal) {
+        chat.addMemoryProposal(result.memoryProposal, {
+          onConfirm: (proposal) => createMemory(
+            {
+              type: proposal.type || 'personal',
+              title: proposal.title,
+              content: proposal.content,
+            },
+            { confirmed: true },
+          ),
+        });
+      }
     } catch {
       chat.addError('Failed to send your message. Please try again.');
     } finally {

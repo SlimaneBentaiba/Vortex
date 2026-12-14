@@ -76,9 +76,20 @@ function createMockElement() {
       this.parent = null;
     },
     focus() {},
-    addEventListener() {},
-    removeEventListener() {},
-    dispatchEvent() { return true; },
+    addEventListener(type, handler) {
+      this._listeners = this._listeners || {};
+      this._listeners[type] = this._listeners[type] || [];
+      this._listeners[type].push(handler);
+    },
+    removeEventListener(type, handler) {
+      const list = this._listeners && this._listeners[type];
+      if (list) this._listeners[type] = list.filter((h) => h !== handler);
+    },
+    dispatchEvent(event) {
+      const handlers = this._listeners && this._listeners[event.type];
+      if (handlers) handlers.forEach((h) => h(event));
+      return true;
+    },
   };
 }
 
@@ -573,5 +584,100 @@ test('main wires the memory screen and service worker precaches it', () => {
   assert.match(main, /deleteMemory/);
   const sw = readFileSync(join(ROOT, 'public/sw.js'), 'utf8');
   assert.match(sw, /'js\/ui\/memory\.js'/);
-  assert.match(sw, /CACHE_VERSION = 'v6'/);
+  assert.doesNotMatch(sw, /CACHE_VERSION = 'v5'/);
+});
+
+// ---- R1 Task 8: "Remember that..." confirmation card ----
+
+test('memory proposal card saves only after Confirm and then locks', async () => {
+  const log = createMockElement();
+  const emptyState = createMockElement();
+  const chat = createChat({ log, emptyState });
+  const proposal = {
+    type: 'personal',
+    title: 'My birthday is May 5',
+    content: 'My birthday is May 5',
+  };
+  const confirmed = [];
+  chat.addMemoryProposal(proposal, {
+    async onConfirm(p) {
+      confirmed.push(p);
+      return { ok: true };
+    },
+    onCancel() {
+      confirmed.push('cancel');
+    },
+  });
+
+  const card = log.querySelector('.memory-proposal');
+  assert.ok(card);
+  assert.equal(card.querySelector('.memory-proposal__content').textContent, proposal.content);
+  assert.equal(confirmed.length, 0, 'rendering a proposal never saves it');
+
+  card.querySelector('.memory-proposal__confirm').dispatchEvent({ type: 'click' });
+  await tick();
+  await tick();
+  assert.deepEqual(confirmed, [proposal]);
+  assert.equal(card.querySelectorAll('.memory-proposal__confirm').length, 0);
+  assert.match(card.querySelector('.memory-proposal__status').textContent, /Saved/i);
+});
+
+test('memory proposal Cancel discards and save errors are shown', async () => {
+  const log = createMockElement();
+  const emptyState = createMockElement();
+  const chat = createChat({ log, emptyState });
+  const calls = [];
+  chat.addMemoryProposal({
+    type: 'personal',
+    title: 'Secret note',
+    content: 'password: hunter2',
+  }, {
+    async onConfirm() {
+      calls.push('confirm');
+      return { ok: false, error: 'secret_detected' };
+    },
+    onCancel() {
+      calls.push('cancel');
+    },
+  });
+
+  const card = log.querySelector('.memory-proposal');
+  card.querySelector('.memory-proposal__confirm').dispatchEvent({ type: 'click' });
+  await tick();
+  await tick();
+  const status = card.querySelector('.memory-proposal__status');
+  assert.equal(status.hidden, false);
+  assert.match(status.textContent, /secret/i);
+  assert.match(status.className, /notice--error/);
+  assert.ok(card.querySelector('.memory-proposal__confirm'), 'confirm stays available after failure');
+
+  card.querySelector('.memory-proposal__cancel').dispatchEvent({ type: 'click' });
+  assert.deepEqual(calls, ['confirm', 'cancel']);
+  assert.equal(log.querySelectorAll('.memory-proposal').length, 0);
+});
+
+test('chat clear discards pending memory proposals without saving', () => {
+  const log = createMockElement();
+  const emptyState = createMockElement();
+  const chat = createChat({ log, emptyState });
+  let saved = false;
+  chat.addMemoryProposal({ type: 'personal', title: 'T', content: 'C' }, {
+    async onConfirm() {
+      saved = true;
+      return { ok: true };
+    },
+  });
+  chat.clear();
+  assert.equal(log.querySelectorAll('.memory-proposal').length, 0);
+  assert.equal(saved, false);
+});
+
+test('main confirms proposals through the memory API and service worker bumps cache', () => {
+  const main = readFileSync(join(ROOT, 'public/js/main.js'), 'utf8');
+  assert.match(main, /result\.memoryProposal/);
+  const proposalBlock = main.slice(main.indexOf('addMemoryProposal'), main.indexOf('addMemoryProposal') + 600);
+  assert.match(proposalBlock, /createMemory\(/);
+  assert.match(proposalBlock, /confirmed: true/);
+  const sw = readFileSync(join(ROOT, 'public/sw.js'), 'utf8');
+  assert.match(sw, /CACHE_VERSION = 'v7'/);
 });
