@@ -9,6 +9,7 @@ import { conversationRoutes } from './routes/conversations.js';
 import { goalRoutes } from './routes/goals.js';
 import { taskRoutes } from './routes/tasks.js';
 import { plannerRoutes } from './routes/planner.js';
+import { proposeRoutes } from './routes/propose.js';
 import { json, withCors } from './lib/http.js';
 import { createRouter } from './lib/router.js';
 
@@ -22,6 +23,7 @@ const staticRoutes = {
 /** Parameterized router for memory and conversation routes. */
 const paramRouter = createRouter([
   ...memoryRoutes, ...conversationRoutes, ...goalRoutes, ...taskRoutes, ...plannerRoutes,
+  ...proposeRoutes,
 ]);
 
 async function route(request, env, ctx) {
