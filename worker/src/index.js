@@ -6,6 +6,7 @@ import { handleMe } from './routes/me.js';
 import { handleChat } from './routes/chat.js';
 import { memoryRoutes } from './routes/memory.js';
 import { conversationRoutes } from './routes/conversations.js';
+import { goalRoutes } from './routes/goals.js';
 import { json, withCors } from './lib/http.js';
 import { createRouter } from './lib/router.js';
 
@@ -17,7 +18,7 @@ const staticRoutes = {
 };
 
 /** Parameterized router for memory and conversation routes. */
-const paramRouter = createRouter([...memoryRoutes, ...conversationRoutes]);
+const paramRouter = createRouter([...memoryRoutes, ...conversationRoutes, ...goalRoutes]);
 
 async function route(request, env, ctx) {
   const { pathname } = new URL(request.url);
