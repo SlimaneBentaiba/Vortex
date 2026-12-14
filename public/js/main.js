@@ -17,6 +17,7 @@ import {
 import { createChat } from './ui/chat.js';
 import { createConversationsUI, parseConversationHash, conversationHash } from './ui/conversations.js';
 import { createMemoryUI } from './ui/memory.js';
+import { createSettingsUI } from './ui/settings.js';
 import { initComposer } from './ui/composer.js';
 import { initSidebar } from './ui/sidebar.js';
 import { initMicPlaceholder } from './voice/mic-placeholder.js';
@@ -52,10 +53,17 @@ const conversationsUI = createConversationsUI({
   },
 });
 
-createMemoryUI({
+const memoryUI = createMemoryUI({
   mount: document.querySelector('.nav__list'),
   root: document.body,
   api: { listMemories, createMemory, updateMemory, deleteMemory },
+});
+
+const settingsUI = createSettingsUI({
+  mount: document.querySelector('.nav__list'),
+  root: document.body,
+  onOpenMemory: () => memoryUI.open(),
+  onSignOut: () => performSignOut(),
 });
 
 function syncConversationHash() {
@@ -280,6 +288,7 @@ async function refreshBackendStatus() {
   const el = $('backend-status');
   el.dataset.state = state;
   el.querySelector('.backend__text').textContent = BACKEND_TEXT[state];
+  settingsUI.setBackendStatus(state);
 }
 refreshBackendStatus();
 
@@ -307,6 +316,7 @@ function updateAuthUI(state) {
     signInButton.classList.remove('auth-hidden');
     signedInView.classList.add('auth-hidden');
     accessDenied.classList.add('auth-hidden');
+    settingsUI.setAccount({ signedIn: false });
     return;
   }
 
@@ -316,6 +326,7 @@ function updateAuthUI(state) {
   signInButton.classList.add('auth-hidden');
   signedInView.classList.remove('auth-hidden');
   accountEmail.textContent = state.email ?? 'Unknown email';
+  settingsUI.setAccount({ signedIn: true, email: state.email });
 
   if (accessAuthorized === true) {
     accessDenied.classList.add('auth-hidden');
@@ -343,7 +354,7 @@ signInButton.addEventListener('click', async () => {
   }
 });
 
-signOutButton.addEventListener('click', async () => {
+async function performSignOut() {
   try {
     await signOutUser();
     currentConversationId = null;
@@ -353,7 +364,9 @@ signOutButton.addEventListener('click', async () => {
     say('Sign-out failed.');
     console.error('Sign-out failed:', error);
   }
-});
+}
+
+signOutButton.addEventListener('click', performSignOut);
 
 // Derive authorization from the Worker, never from a hardcoded email.
 async function checkAccess(state) {

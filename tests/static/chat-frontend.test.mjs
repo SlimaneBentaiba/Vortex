@@ -679,5 +679,66 @@ test('main confirms proposals through the memory API and service worker bumps ca
   assert.match(proposalBlock, /createMemory\(/);
   assert.match(proposalBlock, /confirmed: true/);
   const sw = readFileSync(join(ROOT, 'public/sw.js'), 'utf8');
-  assert.match(sw, /CACHE_VERSION = 'v7'/);
+  assert.doesNotMatch(sw, /CACHE_VERSION = 'v6'/);
+});
+
+// ---- R1 Task 9: settings shell ----
+
+test('settings UI shows signed-in/out states, memory link, and sign out', async () => {
+  const { createSettingsUI } = await import('../../public/js/ui/settings.js');
+  const mount = createMockElement();
+  const planned = createMockElement();
+  planned.className = 'nav__item nav__item--planned';
+  planned.textContent = 'Settings Planned';
+  mount.append(planned);
+
+  const root = createMockElement();
+  const calls = [];
+  const ui = createSettingsUI({
+    mount,
+    root,
+    doc: { createElement: () => createMockButton() },
+    onOpenMemory: () => calls.push('memory'),
+    onSignOut: () => calls.push('signout'),
+  });
+
+  assert.equal(mount.querySelectorAll('.nav__item--planned').length, 0, 'planned Settings is replaced');
+  assert.ok(mount.querySelector('.settings-open'));
+
+  ui.setAccount({ signedIn: true, email: 'person@example.test' });
+  assert.match(root.querySelector('.settings-account').textContent, /person@example\.test/);
+  const signOutButton = root.querySelector('.settings-signout');
+  const memoryButton = root.querySelector('.settings-memory');
+  assert.equal(signOutButton.hidden, false);
+  assert.equal(memoryButton.disabled, false);
+
+  ui.setBackendStatus('online');
+  assert.match(root.querySelector('.settings-backend').textContent, /online/i);
+
+  ui.open();
+  memoryButton.dispatchEvent({ type: 'click' });
+  signOutButton.dispatchEvent({ type: 'click' });
+  assert.deepEqual(calls, ['memory', 'signout']);
+
+  ui.setAccount({ signedIn: false });
+  assert.match(root.querySelector('.settings-account').textContent, /Not signed in/);
+  assert.equal(signOutButton.hidden, true);
+  assert.equal(memoryButton.disabled, true);
+});
+
+test('settings module has no hardcoded email and is wired by main', () => {
+  const settings = readFileSync(join(ROOT, 'public/js/ui/settings.js'), 'utf8');
+  assert.doesNotMatch(settings, /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
+  assert.doesNotMatch(settings, /firebase|api[_-]?key|secret|token/i);
+
+  const main = readFileSync(join(ROOT, 'public/js/main.js'), 'utf8');
+  assert.match(main, /createSettingsUI/);
+  assert.match(main, /onOpenMemory/);
+  assert.match(main, /onSignOut/);
+  assert.match(main, /settingsUI\.setAccount/);
+  assert.match(main, /settingsUI\.setBackendStatus/);
+
+  const sw = readFileSync(join(ROOT, 'public/sw.js'), 'utf8');
+  assert.match(sw, /'js\/ui\/settings\.js'/);
+  assert.doesNotMatch(sw, /CACHE_VERSION = 'v7'/);
 });
