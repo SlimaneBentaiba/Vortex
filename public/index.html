@@ -52,6 +52,12 @@
               New chat
             </button>
           </li>
+          <li>
+            <button class="nav__item nav__item--action" id="nav-today" type="button">My Day</button>
+          </li>
+          <li>
+            <button class="nav__item nav__item--action" id="nav-planner" type="button">Planner</button>
+          </li>
           <!-- Planned sections are shown as plain text, not links, so nothing looks clickable that is not. -->
           <li class="nav__item nav__item--planned">Saved chats <span class="tag">Planned</span></li>
           <li class="nav__item nav__item--planned">Life Tracker <span class="tag">Planned</span></li>
@@ -128,6 +134,67 @@
 
         <p class="composer__hint visually-hidden" id="composer-hint" role="status"></p>
       </main>
+
+      <section class="planner" id="planner-view" aria-label="Planner" hidden>
+        <div class="planner__panel" id="plan-panel-day">
+          <h2 class="planner__heading">My Day</h2>
+
+          <form class="planner__capture" id="planner-capture" autocomplete="off">
+            <label class="visually-hidden" for="planner-input">Add a task, event or a plan in words</label>
+            <input class="planner__input" id="planner-input" name="text"
+                   placeholder="Capture a line, or write: exam on 20 January">
+            <button class="send-button" type="submit">Add</button>
+          </form>
+
+          <div class="planner__proposal" id="planner-proposal" role="status" hidden></div>
+
+          <h3 class="planner__subheading">Top 3 priorities</h3>
+          <ul class="planner__list" id="plan-priorities"></ul>
+          <p class="planner__note" id="plan-hidden"></p>
+          <p class="planner__note" id="plan-overload"></p>
+
+          <h3 class="planner__subheading">Quick-capture inbox</h3>
+          <ul class="planner__list" id="plan-inbox"></ul>
+
+          <h3 class="planner__subheading">Habits</h3>
+          <ul class="planner__list" id="plan-habits"></ul>
+        </div>
+
+        <div class="planner__panel" id="plan-panel-month">
+          <div class="planner__monthbar">
+            <button class="icon-button" id="month-prev" type="button" aria-label="Previous month">&#8249;</button>
+            <h2 class="planner__heading" id="month-label"></h2>
+            <button class="icon-button" id="month-next" type="button" aria-label="Next month">&#8250;</button>
+          </div>
+          <div class="planner__month" id="month-grid" role="grid" aria-label="Month view"></div>
+        </div>
+
+        <div class="planner__panel" id="plan-panel-goals">
+          <h2 class="planner__heading">Goals</h2>
+          <ul class="planner__list" id="goals-list"></ul>
+
+          <form class="planner__goal-form" id="goal-form" autocomplete="off">
+            <label class="visually-hidden" for="goal-title">Goal title</label>
+            <input class="planner__input" id="goal-title" name="title" placeholder="Goal title" required>
+            <label class="visually-hidden" for="goal-level">Goal level</label>
+            <select class="planner__input" id="goal-level" name="level">
+              <option value="year">Year</option>
+              <option value="month">Month</option>
+              <option value="week">Week</option>
+              <option value="day">Day</option>
+            </select>
+            <label class="visually-hidden" for="goal-start">Start date</label>
+            <input class="planner__input" id="goal-start" name="periodStart" type="date" required>
+            <label class="visually-hidden" for="goal-end">End date</label>
+            <input class="planner__input" id="goal-end" name="periodEnd" type="date" required>
+            <label class="visually-hidden" for="goal-parent">Parent goal</label>
+            <select class="planner__input" id="goal-parent" name="parentId">
+              <option value="">No parent (year goal)</option>
+            </select>
+            <button class="send-button" type="submit">Add goal</button>
+          </form>
+        </div>
+      </section>
     </div>
   </div>
 </body>

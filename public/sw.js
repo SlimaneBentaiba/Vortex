@@ -5,7 +5,7 @@
 //
 // When you change any file listed below, bump CACHE_VERSION so clients refresh.
 
-const CACHE_VERSION = 'v8';
+const CACHE_VERSION = 'v9';
 const CACHE = `vortex-shell-${CACHE_VERSION}`;
 
 const SHELL = [
@@ -23,6 +23,7 @@ const SHELL = [
   'js/ui/composer.js',
   'js/ui/conversations.js',
   'js/ui/memory.js',
+  'js/ui/planner.js',
   'js/ui/settings.js',
   'js/ui/sidebar.js',
   'js/voice/mic-placeholder.js',
