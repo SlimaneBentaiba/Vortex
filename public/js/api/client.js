@@ -406,3 +406,127 @@ export async function deleteMemory(memoryId) {
     return { ok: false, error: networkError(error) };
   }
 }
+
+// ---- Planner (R4) ----
+
+function plannerQuery(params = {}) {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params || {})) {
+    if (value !== undefined && value !== null && value !== '') query.set(key, String(value));
+  }
+  const text = query.toString();
+  return text ? `?${text}` : '';
+}
+
+async function plannerRequest(path, { method = 'GET', body } = {}) {
+  if (!config.apiBaseUrl) return { ok: false, error: 'unconfigured' };
+  try {
+    const response = await apiRequest(path, {
+      method,
+      ...(body === undefined ? {} : {
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }),
+    });
+    if (response.ok) {
+      return { ok: true, ...((await readOptionalJson(response)) ?? {}) };
+    }
+    return errorResult(response);
+  } catch (error) {
+    return { ok: false, error: networkError(error) };
+  }
+}
+
+/** My Day dashboard: at most 3 priorities, hidden count and overload. */
+export async function getToday({ date, availableMinutes } = {}) {
+  return plannerRequest(`/api/tasks/today${plannerQuery({ date, availableMinutes })}`);
+}
+
+/** List the user's tasks, optionally filtered by date, range, goal or inbox. */
+export async function listTasks(filter = {}) {
+  return plannerRequest(`/api/tasks${plannerQuery(filter)}`);
+}
+
+export async function createTask(input) {
+  return plannerRequest('/api/tasks', { method: 'POST', body: input ?? {} });
+}
+
+/** Quick capture: one line, unsorted, waits in the inbox. */
+export async function captureTask(title) {
+  return plannerRequest('/api/tasks/capture', { method: 'POST', body: { title } });
+}
+
+export async function updateTask(taskId, patch) {
+  return plannerRequest(`/api/tasks/${encodeURIComponent(taskId)}`, { method: 'PATCH', body: patch ?? {} });
+}
+
+export async function deleteTask(taskId) {
+  return plannerRequest(`/api/tasks/${encodeURIComponent(taskId)}`, { method: 'DELETE' });
+}
+
+// ---- Goals ----
+
+export async function listGoals(filter = {}) {
+  return plannerRequest(`/api/goals${plannerQuery(filter)}`);
+}
+
+export async function createGoal(input) {
+  return plannerRequest('/api/goals', { method: 'POST', body: input ?? {} });
+}
+
+export async function updateGoal(goalId, patch) {
+  return plannerRequest(`/api/goals/${encodeURIComponent(goalId)}`, { method: 'PATCH', body: patch ?? {} });
+}
+
+export async function deleteGoal(goalId) {
+  return plannerRequest(`/api/goals/${encodeURIComponent(goalId)}`, { method: 'DELETE' });
+}
+
+/** Progress is computed by the Worker; the client only displays it. */
+export async function getGoalProgress(goalId) {
+  return plannerRequest(`/api/goals/${encodeURIComponent(goalId)}/progress`);
+}
+
+// ---- Events ----
+
+export async function listEvents({ month, from, to } = {}) {
+  return plannerRequest(`/api/events${plannerQuery({ month, from, to })}`);
+}
+
+export async function createEvent(input) {
+  return plannerRequest('/api/events', { method: 'POST', body: input ?? {} });
+}
+
+export async function updateEvent(eventId, patch) {
+  return plannerRequest(`/api/events/${encodeURIComponent(eventId)}`, { method: 'PATCH', body: patch ?? {} });
+}
+
+export async function deleteEvent(eventId) {
+  return plannerRequest(`/api/events/${encodeURIComponent(eventId)}`, { method: 'DELETE' });
+}
+
+// ---- Habits ----
+
+export async function listHabits({ today, from, to } = {}) {
+  return plannerRequest(`/api/habits${plannerQuery({ today, from, to })}`);
+}
+
+export async function createHabit(input) {
+  return plannerRequest('/api/habits', { method: 'POST', body: input ?? {} });
+}
+
+export async function checkInHabit(habitId, date) {
+  return plannerRequest(`/api/habits/${encodeURIComponent(habitId)}/checkin`, {
+    method: 'POST', body: date ? { date } : {},
+  });
+}
+
+// ---- Proposals ----
+
+/** Ask for a proposal only; nothing is stored until the user confirms it. */
+export async function proposePlan(text, { date, availableMinutes } = {}) {
+  return plannerRequest('/api/planner/propose', {
+    method: 'POST',
+    body: { text, ...(date ? { date } : {}), ...(availableMinutes ? { availableMinutes } : {}) },
+  });
+}
