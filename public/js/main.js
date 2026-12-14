@@ -13,10 +13,26 @@ import {
   createMemory,
   updateMemory,
   deleteMemory,
+  getToday,
+  listTasks,
+  createTask,
+  captureTask,
+  updateTask,
+  deleteTask,
+  listGoals,
+  createGoal,
+  getGoalProgress,
+  listEvents,
+  createEvent,
+  listHabits,
+  createHabit,
+  checkInHabit,
+  proposePlan,
 } from './api/client.js';
 import { createChat } from './ui/chat.js';
 import { createConversationsUI, parseConversationHash, conversationHash } from './ui/conversations.js';
 import { createMemoryUI } from './ui/memory.js';
+import { createPlannerUI } from './ui/planner.js';
 import { createSettingsUI } from './ui/settings.js';
 import { initComposer } from './ui/composer.js';
 import { initSidebar } from './ui/sidebar.js';
@@ -66,6 +82,41 @@ const settingsUI = createSettingsUI({
   onSignOut: () => performSignOut(),
 });
 
+const chatMain = document.querySelector('.chat');
+const plannerUI = createPlannerUI({
+  api: {
+    getToday,
+    listTasks,
+    createTask,
+    captureTask,
+    updateTask,
+    deleteTask,
+    listGoals,
+    createGoal,
+    getGoalProgress,
+    listEvents,
+    createEvent,
+    listHabits,
+    createHabit,
+    checkInHabit,
+    proposePlan,
+  },
+});
+
+function showPlanner(panel) {
+  if (chatMain) chatMain.hidden = true;
+  plannerUI.open(panel);
+  sidebar.close({ restoreFocus: false });
+}
+
+function showChat() {
+  plannerUI.close();
+  if (chatMain) chatMain.hidden = false;
+}
+
+$('nav-today').addEventListener('click', () => showPlanner('day'));
+$('nav-planner').addEventListener('click', () => showPlanner('month'));
+
 function syncConversationHash() {
   if (!window.history?.replaceState) return;
   const hash = currentConversationId ? conversationHash(currentConversationId) : '';
@@ -92,6 +143,7 @@ async function refreshConversations() {
 }
 
 async function openConversation(id) {
+  showChat();
   const [conversationResult, messagesResult] = await Promise.all([
     getConversation(id),
     listConversationMessages(id),
@@ -158,6 +210,7 @@ async function restoreConversationFromHash() {
 
 function resetConversationView() {
   currentConversationId = null;
+  showChat();
   chat.clear();
   if (chatTitle) chatTitle.textContent = 'New chat';
   conversationsUI.clear();
@@ -259,6 +312,7 @@ const composer = initComposer({
 });
 
 $('new-chat').addEventListener('click', () => {
+  showChat();
   setCurrentConversation(null, null);
   chat.clear();
   refreshConversations();
