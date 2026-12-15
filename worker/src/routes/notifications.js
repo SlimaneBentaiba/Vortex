@@ -4,6 +4,7 @@
 import { requireAuth } from '../lib/auth.js';
 import { json, readJsonBody } from '../lib/http.js';
 import { createNotificationsRepository, NotificationsError } from '../notifications/repository.js';
+import { createToolExecutor, ToolExecutionError } from '../tools/executor.js';
 
 function repoFor(env) {
   return createNotificationsRepository(env.DB);
@@ -82,6 +83,15 @@ function handleError(error) {
       case 'not_found': return notFound('Record');
       case 'conflict': return json({ error: 'conflict', message: 'Record could not be saved.' }, 409);
       case 'referenced': return json({ error: 'conflict', message: 'The referenced task does not exist.' }, 409);
+      default: return json({ error: 'internal_error', message: 'Notification operation failed.' }, 500);
+    }
+  }
+  if (error instanceof ToolExecutionError) {
+    switch (error.code) {
+      case 'invalid_input': return badRequest(error.message);
+      case 'not_found': return notFound('Proposal');
+      case 'conflict':
+      case 'state_conflict': return json({ error: error.code, message: error.message }, 409);
       default: return json({ error: 'internal_error', message: 'Notification operation failed.' }, 500);
     }
   }
@@ -175,6 +185,32 @@ async function handleListProposals(user, request, env) {
   return json({ proposals: proposals.map(proposalView) });
 }
 
+async function handleAcceptProposal(user, request, env, params) {
+  const executor = createToolExecutor(env.DB);
+  const result = await executor.execute(user.uid, {
+    tool: 'reschedule_apply',
+    parameters: { proposalId: params.id },
+  });
+  const proposal = await repoFor(env).getProposal(user.uid, params.id);
+  return json({
+    status: 'accepted',
+    proposal: proposal ? proposalView(proposal) : null,
+    action: {
+      id: result.action.id,
+      toolType: result.action.toolType,
+      status: result.action.status,
+      undoable: result.action.status === 'executed' && result.action.undo !== null,
+    },
+    result: result.result,
+  });
+}
+
+async function handleDismissProposal(user, request, env, params) {
+  const proposal = await repoFor(env).updateProposalStatus(user.uid, params.id, 'dismissed');
+  if (!proposal) return notFound('Proposal');
+  return json({ status: 'dismissed', proposal: proposalView(proposal) });
+}
+
 export const notificationRoutes = [
   {
     path: '/api/notifications/settings',
@@ -212,6 +248,18 @@ export const notificationRoutes = [
     path: '/api/notifications/proposals',
     methods: {
       GET: (request, env) => withAuth(request, env, handleListProposals),
+    },
+  },
+  {
+    path: '/api/notifications/proposals/:id/accept',
+    methods: {
+      POST: (request, env, ctx, params) => withAuth(request, env, (user) => handleAcceptProposal(user, request, env, params)),
+    },
+  },
+  {
+    path: '/api/notifications/proposals/:id/dismiss',
+    methods: {
+      POST: (request, env, ctx, params) => withAuth(request, env, (user) => handleDismissProposal(user, request, env, params)),
     },
   },
 ];

@@ -625,6 +625,27 @@ export function createNotificationsRepository(db, { now, newId = defaultId } = {
     return (res?.results ?? []).map(rowToProposal);
   }
 
+  /** Move a pending proposal to accepted or dismissed. A settled proposal is refused. */
+  async function updateProposalStatus(userId, id, status) {
+    const uid = requireUserId(userId);
+    const proposalId = requireId(id);
+    if (status !== 'accepted' && status !== 'dismissed') {
+      throw invalid('status must be accepted or dismissed.');
+    }
+    const current = await getProposal(uid, proposalId);
+    if (!current) return null;
+    const ts = nowIso(now);
+    const res = await stmt(
+      `UPDATE notification_proposals SET status = ?, updated_at = ?
+       WHERE user_id = ? AND id = ? AND status = 'proposed'`,
+      status, ts, uid, proposalId,
+    ).run();
+    if ((res?.meta?.changes ?? 0) < 1) {
+      throw new NotificationsError('conflict', 'Proposal is no longer pending.');
+    }
+    return getProposal(uid, proposalId);
+  }
+
   return {
     // Settings
     getSettings, updateSettings,
@@ -634,6 +655,6 @@ export function createNotificationsRepository(db, { now, newId = defaultId } = {
     // Send log
     hasNotification, recordNotification, countNotifications, listNotifications,
     // Proposals
-    createProposal, getProposal, listProposals,
+    createProposal, getProposal, listProposals, updateProposalStatus,
   };
 }
