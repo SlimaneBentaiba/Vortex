@@ -24,6 +24,7 @@ const SHELL = [
   'js/ui/composer.js',
   'js/ui/conversations.js',
   'js/ui/memory.js',
+  'js/ui/notifications.js',
   'js/ui/planner.js',
   'js/ui/settings.js',
   'js/ui/sidebar.js',
