@@ -41,3 +41,24 @@ test('R5 UI: the service worker precaches the notifications module', () => {
   const shell = [...sw.match(/const SHELL = \[([\s\S]*?)\];/)[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
   assert.ok(shell.includes('js/ui/notifications.js'));
 });
+
+test('R5 UI: main.js and the API client wire the notifications UI', () => {
+  const main = readFileSync(join(ROOT, 'public/js/main.js'), 'utf8');
+  const client = readFileSync(join(ROOT, 'public/js/api/client.js'), 'utf8');
+  assert.match(main, /import[^;]*createNotificationsUI[^;]*from '\.\/ui\/notifications\.js'/s);
+  assert.match(main, /createNotificationsUI\(/);
+  assert.match(main, /notificationsUI/);
+  for (const fn of [
+    'getNotificationSettings', 'updateNotificationSettings', 'getVapidKey',
+    'listPushSubscriptions', 'subscribePush', 'deletePushSubscription',
+    'listNotificationLog', 'listNotificationProposals',
+  ]) {
+    assert.ok(main.includes(fn), `main must wire ${fn}`);
+    assert.ok(client.includes(`export async function ${fn}`), `client must export ${fn}`);
+  }
+  assert.ok(client.includes('/api/notifications/settings'));
+  assert.ok(client.includes('/api/notifications/subscriptions'));
+  assert.ok(client.includes('/api/notifications/vapid-key'));
+  assert.ok(client.includes('/api/notifications/log'));
+  assert.ok(client.includes('/api/notifications/proposals'));
+});

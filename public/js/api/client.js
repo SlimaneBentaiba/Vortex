@@ -530,3 +530,37 @@ export async function proposePlan(text, { date, availableMinutes } = {}) {
     body: { text, ...(date ? { date } : {}), ...(availableMinutes ? { availableMinutes } : {}) },
   });
 }
+
+// ---- Notifications (R5) ----
+
+export async function getNotificationSettings() {
+  return plannerRequest('/api/notifications/settings');
+}
+
+export async function updateNotificationSettings(patch) {
+  return plannerRequest('/api/notifications/settings', { method: 'PATCH', body: patch ?? {} });
+}
+
+export async function getVapidKey() {
+  return plannerRequest('/api/notifications/vapid-key');
+}
+
+export async function listPushSubscriptions() {
+  return plannerRequest('/api/notifications/subscriptions');
+}
+
+export async function subscribePush(input) {
+  return plannerRequest('/api/notifications/subscriptions', { method: 'POST', body: input ?? {} });
+}
+
+export async function deletePushSubscription(subscriptionId) {
+  return plannerRequest(`/api/notifications/subscriptions/${encodeURIComponent(subscriptionId)}`, { method: 'DELETE' });
+}
+
+export async function listNotificationLog({ date, limit } = {}) {
+  return plannerRequest(`/api/notifications/log${plannerQuery({ date, limit })}`);
+}
+
+export async function listNotificationProposals({ status, limit } = {}) {
+  return plannerRequest(`/api/notifications/proposals${plannerQuery({ status, limit })}`);
+}

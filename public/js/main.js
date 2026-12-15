@@ -28,12 +28,21 @@ import {
   createHabit,
   checkInHabit,
   proposePlan,
+  getNotificationSettings,
+  updateNotificationSettings,
+  getVapidKey,
+  listPushSubscriptions,
+  subscribePush,
+  deletePushSubscription,
+  listNotificationLog,
+  listNotificationProposals,
 } from './api/client.js';
 import { createChat } from './ui/chat.js';
 import { createConversationsUI, parseConversationHash, conversationHash } from './ui/conversations.js';
 import { createMemoryUI } from './ui/memory.js';
 import { createPlannerUI } from './ui/planner.js';
 import { createSettingsUI } from './ui/settings.js';
+import { createNotificationsUI } from './ui/notifications.js';
 import { initComposer } from './ui/composer.js';
 import { initSidebar } from './ui/sidebar.js';
 import { initMicPlaceholder } from './voice/mic-placeholder.js';
@@ -80,6 +89,22 @@ const settingsUI = createSettingsUI({
   root: document.body,
   onOpenMemory: () => memoryUI.open(),
   onSignOut: () => performSignOut(),
+});
+
+const notificationsUI = createNotificationsUI({
+  mount: document.querySelector('.nav__list'),
+  root: document.body,
+  api: {
+    getNotificationSettings,
+    updateNotificationSettings,
+    getVapidKey,
+    listPushSubscriptions,
+    subscribePush,
+    deletePushSubscription,
+    listNotificationLog,
+    listNotificationProposals,
+  },
+  onStatus: (message) => say(message),
 });
 
 const chatMain = document.querySelector('.chat');
