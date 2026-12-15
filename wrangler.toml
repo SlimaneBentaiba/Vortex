@@ -26,3 +26,7 @@ migrations_dir = "./migrations"
 # Local dev port is fixed so the frontend config can point at it.
 [dev]
 port = 8787
+
+# R5: notification dispatcher runs every 15 minutes (UTC cron).
+[triggers]
+crons = ["*/15 * * * *"]
