@@ -110,6 +110,8 @@ test('milestone 1 scope: no Firebase, AI provider or LT code is wired in', () =>
         if (re.source.startsWith('firebasejs') && file.includes('auth.js')) continue;
         // R8a milestone: the read-only Target connector calls the Firestore REST API.
         if (re.source.startsWith('firestore') && file.replace(/\\/g, '/').endsWith('worker/src/target/firestore.js')) continue;
+        // R8b milestone: the confirmation-gated Target todo writer calls the Firestore REST API.
+        if (re.source.startsWith('firestore') && file.replace(/\\/g, '/').endsWith('worker/src/target/writes.js')) continue;
         assert.doesNotMatch(text, re, `${file} matches ${re}`);
       }
       // The "Life Tracker (read-only)" sidebar label is a text-only placeholder.
