@@ -32,7 +32,7 @@ export async function startLocalD1() {
     async reset() {
       // Child-first order so foreign keys never block the cleanup.
       const tables = [
-        'tool_actions',
+        'tool_actions', 'google_drive_connections',
         'notification_proposals', 'notification_log', 'push_subscriptions', 'notification_settings',
         'habit_entries', 'habits', 'events', 'tasks',
         'approval_requests', 'task_steps', 'task_runs', 'messages', 'conversations',

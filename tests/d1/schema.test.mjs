@@ -15,6 +15,7 @@ const MIGRATIONS = [
   '0006_planner_schema.sql',
   '0007_notifications.sql',
   '0008_tools.sql',
+  '0009_google_drive.sql',
 ];
 
 const TABLES = [
@@ -24,6 +25,7 @@ const TABLES = [
   'goals', 'tasks', 'events', 'habits', 'habit_entries',
   'notification_settings', 'push_subscriptions', 'notification_log', 'notification_proposals',
   'tool_actions',
+  'google_drive_connections',
 ];
 
 const INDEXES = [
@@ -39,6 +41,7 @@ const INDEXES = [
   'idx_events_user_range', 'idx_habits_user',
   'idx_push_subscriptions_user', 'idx_notification_log_user_date', 'idx_notification_proposals_user',
   'idx_tool_actions_user', 'idx_tool_actions_run',
+  'idx_drive_connections_active',
 ];
 
 const TRIGGERS = [
@@ -117,6 +120,10 @@ const COLUMNS = {
     'user_id', 'id', 'run_id', 'step_id', 'tool_type', 'risk_level', 'status', 'summary',
     'parameters_json', 'result_json', 'undo_json', 'idempotency_key', 'created_at', 'undone_at',
   ],
+  google_drive_connections: [
+    'user_id', 'id', 'refresh_token_ciphertext', 'refresh_token_iv', 'scope',
+    'created_at', 'updated_at', 'revoked_at',
+  ],
 };
 
 const namesOf = async (db, type) => {
@@ -143,7 +150,7 @@ if (!d1Available) {
   before(async () => { env = await startLocalD1(); });
   after(async () => { await env?.stop(); });
 
-  test('R2: every migration 0001 -> 0008 is recorded once and a second apply is a no-op', async () => {
+  test('R2: every migration 0001 -> 0009 is recorded once and a second apply is a no-op', async () => {
     const { results } = await env.db.prepare('SELECT name FROM d1_migrations ORDER BY id').all();
     assert.deepEqual(results.map((row) => row.name), MIGRATIONS);
     assert.match(env.secondRunOutput, /No migrations to apply|no migrations|up to date/i);
@@ -155,7 +162,7 @@ if (!d1Available) {
     assert.ok(!tables.some((name) => name.startsWith('_bak_')), `backup tables must be dropped: ${tables.join(', ')}`);
   });
 
-  test('R2: every table has all columns declared by 0001 -> 0008', async () => {
+  test('R2: every table has all columns declared by 0001 -> 0009', async () => {
     for (const [table, expected] of Object.entries(COLUMNS)) {
       const actual = await columnsOf(env.db, table);
       for (const column of expected) assert.ok(actual.includes(column), `${table}.${column} must exist`);
@@ -307,6 +314,40 @@ if (!d1Available) {
     await env.db.prepare("DELETE FROM tasks WHERE user_id = 'u1' AND id = 't1'").run();
     const row = await env.db.prepare("SELECT COUNT(*) AS n FROM notification_proposals WHERE user_id = 'u1'").first();
     assert.equal(Number(row.n), 0);
+  });
+
+  test('R7: drive connections are user scoped, single-active and scope restricted', async () => {
+    const insert = (userId, id, scope = 'https://www.googleapis.com/auth/drive.file', revokedAt = null) => env.db.prepare(
+      `INSERT INTO google_drive_connections
+         (user_id, id, refresh_token_ciphertext, refresh_token_iv, scope, created_at, updated_at, revoked_at)
+       VALUES (?, ?, 'ciphertext-value-1234', 'iv-value-1234', ?, '2026-12-15T00:00:00.000Z', '2026-12-15T00:00:00.000Z', ?)`,
+    ).bind(userId, id, scope, revokedAt).run();
+
+    await insert('u1', 'conn-1');
+    // One active connection per user.
+    await assert.rejects(() => insert('u1', 'conn-2'), /UNIQUE|PRIMARY KEY/i);
+    // Same id belongs to each user separately.
+    await insert('u2', 'conn-1');
+    // Scope is pinned to drive.file only.
+    await assert.rejects(
+      () => insert('u3', 'conn-3', 'https://www.googleapis.com/auth/drive'),
+      /CHECK constraint failed|constraint/i,
+    );
+    // Empty secrets are refused.
+    await assert.rejects(() => env.db.prepare(
+      `INSERT INTO google_drive_connections
+         (user_id, id, refresh_token_ciphertext, refresh_token_iv, scope, created_at, updated_at)
+       VALUES ('u4', 'conn-4', '', 'iv-value-1234', 'https://www.googleapis.com/auth/drive.file', '2026-12-15T00:00:00.000Z', '2026-12-15T00:00:00.000Z')`,
+    ).run(), /CHECK constraint failed|constraint/i);
+    // A revoked row frees the active slot, but it is still not the active one.
+    await env.db.prepare(
+      "UPDATE google_drive_connections SET revoked_at = '2026-12-15T01:00:00.000Z' WHERE user_id = 'u1' AND id = 'conn-1'",
+    ).run();
+    await insert('u1', 'conn-2');
+    const active = await env.db.prepare(
+      "SELECT COUNT(*) AS n FROM google_drive_connections WHERE user_id = 'u1' AND revoked_at IS NULL",
+    ).first();
+    assert.equal(Number(active.n), 1);
   });
 
   test('R4: habit entries are unique per user, habit and date', async () => {
