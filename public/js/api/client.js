@@ -564,3 +564,30 @@ export async function listNotificationLog({ date, limit } = {}) {
 export async function listNotificationProposals({ status, limit } = {}) {
   return plannerRequest(`/api/notifications/proposals${plannerQuery({ status, limit })}`);
 }
+
+// ---- Google Drive (R7) ----
+
+/** Connection status for the signed-in user. Never returns tokens. */
+export async function getDriveStatus() {
+  return plannerRequest('/api/drive/status');
+}
+
+/** Get the Google consent URL that starts the Drive connection. */
+export async function getDriveConnectUrl() {
+  return plannerRequest('/api/drive/connect');
+}
+
+/** Disconnect Google Drive: revoke at Google and delete the local token. */
+export async function disconnectDrive() {
+  return plannerRequest('/api/drive/disconnect', { method: 'POST' });
+}
+
+/** Create a file in the user's Google Drive (drive.file scope). */
+export async function createDriveFile(input) {
+  return plannerRequest('/api/drive/files', { method: 'POST', body: input ?? {} });
+}
+
+/** Find files the app can see under drive.file, optionally by name. */
+export async function findDriveFiles(query = '', limit) {
+  return plannerRequest(`/api/drive/files${plannerQuery({ q: query, limit })}`);
+}
