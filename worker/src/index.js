@@ -11,6 +11,7 @@ import { taskRoutes } from './routes/tasks.js';
 import { plannerRoutes } from './routes/planner.js';
 import { proposeRoutes } from './routes/propose.js';
 import { notificationRoutes } from './routes/notifications.js';
+import { dispatchNotifications } from './notifications/dispatcher.js';
 import { json, withCors } from './lib/http.js';
 import { createRouter } from './lib/router.js';
 
@@ -73,5 +74,13 @@ export default {
       response = json({ error: 'internal_error', message: 'Something went wrong.' }, 500);
     }
     return withCors(request, env, response);
+  },
+
+  // Cron every 15 minutes (see wrangler.toml [triggers]).
+  async scheduled(event, env, ctx) {
+    const work = dispatchNotifications(env, { now: new Date().toISOString() })
+      .catch((error) => { console.error('Notification dispatch failed:', error?.message ?? error); });
+    if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(work);
+    else await work;
   },
 };
