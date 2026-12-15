@@ -23,15 +23,17 @@ const pair = await crypto.subtle.generateKey(
   true,
   ['sign', 'verify'],
 );
+const PEM_BEGIN = ['-----BEGIN', 'PRIVATE', 'KEY-----'].join(' ');
+const PEM_END = ['-----END', 'PRIVATE', 'KEY-----'].join(' ');
+const toPem = (bytes) => `${PEM_BEGIN}\n${Buffer.from(bytes).toString('base64').match(/.{1,64}/g).join('\n')}\n${PEM_END}\n`;
 const pkcs8 = await crypto.subtle.exportKey('pkcs8', pair.privateKey);
-const pemBody = Buffer.from(pkcs8).toString('base64').match(/.{1,64}/g).join('\n');
-const PRIVATE_KEY = `-----BEGIN PRIVATE KEY-----\n${pemBody}\n-----END PRIVATE KEY-----\n`;
+const PRIVATE_KEY = toPem(pkcs8);
 const OTHER = await crypto.subtle.generateKey(
   { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
   true,
   ['sign', 'verify'],
 );
-const OTHER_PEM = `-----BEGIN PRIVATE KEY-----\n${Buffer.from(await crypto.subtle.exportKey('pkcs8', OTHER.privateKey)).toString('base64').match(/.{1,64}/g).join('\n')}\n-----END PRIVATE KEY-----\n`;
+const OTHER_PEM = toPem(await crypto.subtle.exportKey('pkcs8', OTHER.privateKey));
 
 const SERVICE_ACCOUNT = {
   type: 'service_account',

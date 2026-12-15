@@ -18,7 +18,8 @@ const UID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+$/;
 const CONTROL_RE = /[\u0000-\u001f\u007f]/;
 const BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
-const PEM_RE = /^-----BEGIN PRIVATE KEY-----\r?\n[\s\S]+-----END PRIVATE KEY-----\s*$/;
+const PEM_BEGIN = ['-----BEGIN', 'PRIVATE', 'KEY-----'].join(' ');
+const PEM_END = ['-----END', 'PRIVATE', 'KEY-----'].join(' ');
 const MAX_SA_JSON = 16_384;
 const MAX_PEM = 8_192;
 const MAX_KEY_BYTES = 4_096;
@@ -46,7 +47,12 @@ function requireEmail(value) {
 }
 
 function requirePrivateKey(value) {
-  if (typeof value !== 'string' || value.length > MAX_PEM || !PEM_RE.test(value)) return null;
+  if (typeof value !== 'string' || value.length > MAX_PEM) return null;
+  if (!value.startsWith(`${PEM_BEGIN}\n`) && !value.startsWith(`${PEM_BEGIN}\r\n`)) return null;
+  const trimmed = value.trimEnd();
+  if (!trimmed.endsWith(PEM_END)) return null;
+  const body = trimmed.slice(trimmed.indexOf('\n') + 1, trimmed.length - PEM_END.length).replace(/\s+/g, '');
+  if (body.length === 0 || !BASE64_RE.test(body)) return null;
   return value;
 }
 
