@@ -6,7 +6,7 @@
 //
 // When you change any file listed below, bump CACHE_VERSION so clients refresh.
 
-const CACHE_VERSION = 'v10';
+const CACHE_VERSION = 'v11';
 const CACHE = `vortex-shell-${CACHE_VERSION}`;
 
 const SHELL = [
@@ -25,6 +25,7 @@ const SHELL = [
   'js/ui/conversations.js',
   'js/ui/memory.js',
   'js/ui/notifications.js',
+  'js/ui/drive.js',
   'js/ui/planner.js',
   'js/ui/settings.js',
   'js/ui/sidebar.js',
