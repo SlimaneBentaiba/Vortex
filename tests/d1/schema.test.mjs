@@ -14,6 +14,7 @@ const MIGRATIONS = [
   '0005_agent_runtime_terminal_guards.sql',
   '0006_planner_schema.sql',
   '0007_notifications.sql',
+  '0008_tools.sql',
 ];
 
 const TABLES = [
@@ -22,6 +23,7 @@ const TABLES = [
   'task_runs', 'task_steps', 'approval_requests',
   'goals', 'tasks', 'events', 'habits', 'habit_entries',
   'notification_settings', 'push_subscriptions', 'notification_log', 'notification_proposals',
+  'tool_actions',
 ];
 
 const INDEXES = [
@@ -36,6 +38,7 @@ const INDEXES = [
   'idx_tasks_user_date', 'idx_tasks_goal',
   'idx_events_user_range', 'idx_habits_user',
   'idx_push_subscriptions_user', 'idx_notification_log_user_date', 'idx_notification_proposals_user',
+  'idx_tool_actions_user', 'idx_tool_actions_run',
 ];
 
 const TRIGGERS = [
@@ -110,6 +113,10 @@ const COLUMNS = {
     'user_id', 'id', 'task_id', 'kind', 'from_date', 'to_date', 'reason', 'status',
     'created_at', 'updated_at',
   ],
+  tool_actions: [
+    'user_id', 'id', 'run_id', 'step_id', 'tool_type', 'risk_level', 'status', 'summary',
+    'parameters_json', 'result_json', 'undo_json', 'idempotency_key', 'created_at', 'undone_at',
+  ],
 };
 
 const namesOf = async (db, type) => {
@@ -136,7 +143,7 @@ if (!d1Available) {
   before(async () => { env = await startLocalD1(); });
   after(async () => { await env?.stop(); });
 
-  test('R2: every migration 0001 -> 0007 is recorded once and a second apply is a no-op', async () => {
+  test('R2: every migration 0001 -> 0008 is recorded once and a second apply is a no-op', async () => {
     const { results } = await env.db.prepare('SELECT name FROM d1_migrations ORDER BY id').all();
     assert.deepEqual(results.map((row) => row.name), MIGRATIONS);
     assert.match(env.secondRunOutput, /No migrations to apply|no migrations|up to date/i);
@@ -148,7 +155,7 @@ if (!d1Available) {
     assert.ok(!tables.some((name) => name.startsWith('_bak_')), `backup tables must be dropped: ${tables.join(', ')}`);
   });
 
-  test('R2: every table has all columns declared by 0001 -> 0007', async () => {
+  test('R2: every table has all columns declared by 0001 -> 0008', async () => {
     for (const [table, expected] of Object.entries(COLUMNS)) {
       const actual = await columnsOf(env.db, table);
       for (const column of expected) assert.ok(actual.includes(column), `${table}.${column} must exist`);
@@ -261,6 +268,25 @@ if (!d1Available) {
     await assert.rejects(() => insert('u1', 'n5', 'y', 'briefing').then(() => env.db.prepare(
       "UPDATE notification_log SET status = 'unknown' WHERE user_id = 'u1' AND id = 'n5'",
     ).run()), /CHECK constraint failed|constraint/i);
+  });
+
+  test('R6: tool actions are user scoped, replay safe and undo safe', async () => {
+    const insert = (userId, id, key = null, status = 'executed') => env.db.prepare(
+      `INSERT INTO tool_actions (user_id, id, tool_type, risk_level, status, summary, parameters_json, idempotency_key, created_at)
+       VALUES (?, ?, 'task_create', 'internal_write', ?, 'Create task', '{}', ?, '2026-12-14T00:00:00.000Z')`,
+    ).bind(userId, id, status, key).run();
+
+    await insert('u1', 'a1', 'key-1');
+    await assert.rejects(() => insert('u1', 'a2', 'key-1'), /UNIQUE|PRIMARY KEY/i, 'replay guard');
+    await insert('u2', 'a1', 'key-1');
+    await assert.rejects(() => insert('u1', 'a3', null, 'unknown'), /CHECK constraint failed|constraint/i);
+    await assert.rejects(() => env.db.prepare(
+      `INSERT INTO tool_actions (user_id, id, tool_type, risk_level, status, summary, parameters_json, created_at)
+       VALUES ('u1', 'a4', 'task_create', 'internal_write', 'executed', 'Bad JSON', 'not-json', '2026-12-14T00:00:00.000Z')`,
+    ).run(), /CHECK constraint failed|constraint/i);
+    await assert.rejects(() => env.db.prepare(
+      `UPDATE tool_actions SET undone_at = '2026-12-14T01:00:00.000Z' WHERE user_id = 'u1' AND id = 'a1'`,
+    ).run(), /CHECK constraint failed|constraint/i, 'undone_at requires status undone');
   });
 
   test('R5: proposals are user scoped and disappear with their task', async () => {
