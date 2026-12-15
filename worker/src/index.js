@@ -10,6 +10,7 @@ import { goalRoutes } from './routes/goals.js';
 import { taskRoutes } from './routes/tasks.js';
 import { plannerRoutes } from './routes/planner.js';
 import { proposeRoutes } from './routes/propose.js';
+import { notificationRoutes } from './routes/notifications.js';
 import { json, withCors } from './lib/http.js';
 import { createRouter } from './lib/router.js';
 
@@ -23,7 +24,7 @@ const staticRoutes = {
 /** Parameterized router for memory and conversation routes. */
 const paramRouter = createRouter([
   ...memoryRoutes, ...conversationRoutes, ...goalRoutes, ...taskRoutes, ...plannerRoutes,
-  ...proposeRoutes,
+  ...proposeRoutes, ...notificationRoutes,
 ]);
 
 async function route(request, env, ctx) {
