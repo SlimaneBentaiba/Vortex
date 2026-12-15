@@ -13,6 +13,7 @@ import { proposeRoutes } from './routes/propose.js';
 import { notificationRoutes } from './routes/notifications.js';
 import { toolRoutes } from './routes/tools.js';
 import { approvalRoutes } from './routes/approvals.js';
+import { driveRoutes } from './routes/drive.js';
 import { dispatchNotifications } from './notifications/dispatcher.js';
 import { json, withCors } from './lib/http.js';
 import { createRouter } from './lib/router.js';
@@ -28,6 +29,7 @@ const staticRoutes = {
 const paramRouter = createRouter([
   ...memoryRoutes, ...conversationRoutes, ...goalRoutes, ...taskRoutes, ...plannerRoutes,
   ...proposeRoutes, ...notificationRoutes, ...toolRoutes, ...approvalRoutes,
+  ...driveRoutes,
 ]);
 
 async function route(request, env, ctx) {
