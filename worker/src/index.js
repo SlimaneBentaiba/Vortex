@@ -14,6 +14,7 @@ import { notificationRoutes } from './routes/notifications.js';
 import { toolRoutes } from './routes/tools.js';
 import { approvalRoutes } from './routes/approvals.js';
 import { driveRoutes } from './routes/drive.js';
+import { targetRoutes } from './routes/target.js';
 import { dispatchNotifications } from './notifications/dispatcher.js';
 import { json, withCors } from './lib/http.js';
 import { createRouter } from './lib/router.js';
@@ -30,6 +31,7 @@ const paramRouter = createRouter([
   ...memoryRoutes, ...conversationRoutes, ...goalRoutes, ...taskRoutes, ...plannerRoutes,
   ...proposeRoutes, ...notificationRoutes, ...toolRoutes, ...approvalRoutes,
   ...driveRoutes,
+  ...targetRoutes,
 ]);
 
 async function route(request, env, ctx) {
