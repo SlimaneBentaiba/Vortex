@@ -97,8 +97,11 @@ test('milestone 1 scope: no Firebase, AI provider or LT code is wired in', () =>
     for (const file of walk(join(ROOT, dir))) {
       if (!/\.(js|html|css|webmanifest)$/.test(file)) continue;
       const text = readFileSync(file, 'utf8');
-      // AI provider adapters live in worker/src/ai/ (P1.1). They must never appear in public/.
-      const aiAllowed = file.includes('src/ai') || file.includes('src\\ai');
+      // AI provider adapters live in worker/src/ai/ (P1.1). R9 voice provider
+      // adapters live in worker/src/voice/. They must never appear in public/.
+      const normalizedFile = file.replace(/\\/g, '/');
+      const aiAllowed = file.includes('src/ai') || file.includes('src\\ai')
+        || normalizedFile.includes('/worker/src/voice/');
       for (const re of aiProviderPatterns) {
         if (aiAllowed) continue;
         assert.doesNotMatch(text, re, `${file} matches ${re}`);
