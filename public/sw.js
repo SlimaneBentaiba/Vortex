@@ -1,11 +1,12 @@
-// VORTEX service worker: makes the app shell available offline.
+// VORTEX service worker: makes the app shell available offline and shows
+// Web Push notifications (R5).
 //
 // Strategy: network-first for same-origin GET requests, falling back to the
 // cache when offline. API calls are never cached or touched.
 //
 // When you change any file listed below, bump CACHE_VERSION so clients refresh.
 
-const CACHE_VERSION = 'v9';
+const CACHE_VERSION = 'v10';
 const CACHE = `vortex-shell-${CACHE_VERSION}`;
 
 const SHELL = [
@@ -74,3 +75,38 @@ async function networkFirst(request) {
     throw error;
   }
 }
+
+// ---- R5: Web Push ----
+
+self.addEventListener('push', (event) => {
+  let data = {};
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch {
+    try { data = { body: event.data ? event.data.text() : '' }; } catch { data = {}; }
+  }
+  const title = typeof data.title === 'string' && data.title ? data.title : 'VORTEX';
+  const options = {
+    body: typeof data.body === 'string' ? data.body : '',
+    data: { url: data.data && typeof data.data.url === 'string' ? data.data.url : './' },
+  };
+  if (typeof data.tag === 'string' && data.tag) options.tag = data.tag;
+  event.waitUntil(self.registration.showNotification(title, options));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const target = (event.notification.data && typeof event.notification.data.url === 'string')
+    ? event.notification.data.url
+    : './';
+  event.waitUntil((async () => {
+    const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const client of clients) {
+      if ('focus' in client) {
+        await client.focus();
+        return;
+      }
+    }
+    if (self.clients.openWindow) await self.clients.openWindow(target);
+  })());
+});
