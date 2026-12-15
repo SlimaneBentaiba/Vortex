@@ -45,3 +45,16 @@ test('R7 UI: the service worker precaches the Drive module and bumped the cache 
   assert.ok(shell.includes('js/ui/drive.js'));
   assert.match(sw, /const CACHE_VERSION = 'v11'/);
 });
+
+test('R7 UI: main.js wires the Drive UI and the Drive API client', () => {
+  const main = readFileSync(join(ROOT, 'public/js/main.js'), 'utf8');
+  assert.match(main, /import[^;]*createDriveUI[^;]*from '\.\/ui\/drive\.js'/s);
+  assert.match(main, /createDriveUI\(/);
+  assert.match(main, /driveUI/);
+  for (const fn of ['getDriveStatus', 'getDriveConnectUrl', 'disconnectDrive', 'createDriveFile', 'findDriveFiles']) {
+    assert.ok(main.includes(fn), `main must wire ${fn}`);
+    assert.ok(client.includes(`export async function ${fn}`), `client must export ${fn}`);
+    assert.match(main, new RegExp(`${fn}\\s*,`), `${fn} must be passed to the Drive UI`);
+  }
+  assert.ok(main.includes('onStatus'));
+});

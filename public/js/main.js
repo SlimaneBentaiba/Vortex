@@ -36,6 +36,11 @@ import {
   deletePushSubscription,
   listNotificationLog,
   listNotificationProposals,
+  getDriveStatus,
+  getDriveConnectUrl,
+  disconnectDrive,
+  createDriveFile,
+  findDriveFiles,
 } from './api/client.js';
 import { createChat } from './ui/chat.js';
 import { createConversationsUI, parseConversationHash, conversationHash } from './ui/conversations.js';
@@ -43,6 +48,7 @@ import { createMemoryUI } from './ui/memory.js';
 import { createPlannerUI } from './ui/planner.js';
 import { createSettingsUI } from './ui/settings.js';
 import { createNotificationsUI } from './ui/notifications.js';
+import { createDriveUI } from './ui/drive.js';
 import { initComposer } from './ui/composer.js';
 import { initSidebar } from './ui/sidebar.js';
 import { initMicPlaceholder } from './voice/mic-placeholder.js';
@@ -103,6 +109,19 @@ const notificationsUI = createNotificationsUI({
     deletePushSubscription,
     listNotificationLog,
     listNotificationProposals,
+  },
+  onStatus: (message) => say(message),
+});
+
+const driveUI = createDriveUI({
+  mount: document.querySelector('.nav__list'),
+  root: document.body,
+  api: {
+    getDriveStatus,
+    getDriveConnectUrl,
+    disconnectDrive,
+    createDriveFile,
+    findDriveFiles,
   },
   onStatus: (message) => say(message),
 });
