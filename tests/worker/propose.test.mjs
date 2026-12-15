@@ -144,6 +144,61 @@ test('a model goal breakdown is validated strictly and never stored', { skip: d1
   assert.equal(Number(count.n), 0, 'model JSON is not stored before approval');
 });
 
+test('R6 apply: a goal breakdown is saved only after confirmation and is undoable', { skip: d1Skip }, async () => {
+  const tokenA = await sign({ payload: { sub: 'uid-user-a' } });
+  const tokenB = await sign({ payload: { sub: 'uid-user-b' } });
+  const repo = createPlannerRepository(d1.db);
+  const parent = await repo.createGoal('uid-user-a', {
+    level: 'year', title: 'Learn English', periodStart: '2027-01-01', periodEnd: '2027-12-31',
+  });
+  const modelProposal = {
+    kind: 'goal_breakdown',
+    parentGoalId: parent.id,
+    children: [
+      { level: 'month', title: 'January', periodStart: '2027-01-01', periodEnd: '2027-01-31' },
+      { level: 'month', title: 'February', periodStart: '2027-02-01', periodEnd: '2027-02-28' },
+    ],
+  };
+  const path = '/api/planner/proposals/apply';
+
+  const unconfirmed = await call(tokenA, { path, body: { modelProposal } });
+  assert.equal(unconfirmed.status, 400);
+  assert.equal((await unconfirmed.json()).error, 'confirmation_required');
+  assert.equal((await repo.listGoals('uid-user-a', { level: 'month' })).length, 0, 'nothing stored before confirmation');
+
+  const otherUser = await call(tokenB, { path, body: { modelProposal, confirmed: true } });
+  assert.equal(otherUser.status, 404, 'another user cannot attach goals to this parent');
+  assert.equal((await repo.listGoals('uid-user-a', { level: 'month' })).length, 0);
+
+  const invalid = await call(tokenA, {
+    path,
+    body: { modelProposal: { ...modelProposal, children: [{ level: 'decade', title: 'X', periodStart: '2027-01-01', periodEnd: '2027-12-31' }] }, confirmed: true },
+  });
+  assert.equal(invalid.status, 400);
+  assert.doesNotMatch((await invalid.json()).message, /sqlite|D1_ERROR|constraint failed/i);
+  assert.equal((await repo.listGoals('uid-user-a', { level: 'month' })).length, 0);
+
+  const applied = await call(tokenA, { path, body: { modelProposal, confirmed: true } });
+  assert.equal(applied.status, 200);
+  const body = await applied.json();
+  assert.equal(body.status, 'applied');
+  assert.equal(body.action.toolType, 'goal_breakdown_apply');
+  assert.equal(body.action.undoable, true);
+  assert.equal(body.result.created.length, 2);
+  assert.equal((await repo.listGoals('uid-user-a', { level: 'month' })).length, 2);
+
+  const undone = await worker.fetch(
+    new Request(`http://worker.test/api/tools/actions/${body.action.id}/undo`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tokenA}`, 'CF-Connecting-IP': '203.0.113.1' },
+    }),
+    { ...ENV, DB: d1.db },
+    {},
+  );
+  assert.equal(undone.status, 200);
+  assert.equal((await repo.listGoals('uid-user-a', { level: 'month' })).length, 0, 'undo removes the created goals');
+});
+
 test('invalid input and invalid model JSON return safe 400 errors', { skip: d1Skip }, async () => {
   const token = await sign({ payload: { sub: 'uid-user-a' } });
   const cases = [
