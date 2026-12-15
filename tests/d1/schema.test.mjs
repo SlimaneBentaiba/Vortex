@@ -16,6 +16,7 @@ const MIGRATIONS = [
   '0007_notifications.sql',
   '0008_tools.sql',
   '0009_google_drive.sql',
+  '0010_voice.sql',
 ];
 
 const TABLES = [
@@ -26,6 +27,7 @@ const TABLES = [
   'notification_settings', 'push_subscriptions', 'notification_log', 'notification_proposals',
   'tool_actions',
   'google_drive_connections',
+  'voice_audio_cache',
 ];
 
 const INDEXES = [
@@ -42,6 +44,7 @@ const INDEXES = [
   'idx_push_subscriptions_user', 'idx_notification_log_user_date', 'idx_notification_proposals_user',
   'idx_tool_actions_user', 'idx_tool_actions_run',
   'idx_drive_connections_active',
+  'idx_voice_audio_cache_expiry',
 ];
 
 const TRIGGERS = [
@@ -124,6 +127,10 @@ const COLUMNS = {
     'user_id', 'id', 'refresh_token_ciphertext', 'refresh_token_iv', 'scope',
     'created_at', 'updated_at', 'revoked_at',
   ],
+  voice_audio_cache: [
+    'user_id', 'cache_key', 'provider', 'voice', 'mime_type', 'audio_base64',
+    'byte_length', 'created_at', 'expires_at',
+  ],
 };
 
 const namesOf = async (db, type) => {
@@ -150,7 +157,7 @@ if (!d1Available) {
   before(async () => { env = await startLocalD1(); });
   after(async () => { await env?.stop(); });
 
-  test('R2: every migration 0001 -> 0009 is recorded once and a second apply is a no-op', async () => {
+  test('R2: every migration 0001 -> 0010 is recorded once and a second apply is a no-op', async () => {
     const { results } = await env.db.prepare('SELECT name FROM d1_migrations ORDER BY id').all();
     assert.deepEqual(results.map((row) => row.name), MIGRATIONS);
     assert.match(env.secondRunOutput, /No migrations to apply|no migrations|up to date/i);
@@ -162,7 +169,7 @@ if (!d1Available) {
     assert.ok(!tables.some((name) => name.startsWith('_bak_')), `backup tables must be dropped: ${tables.join(', ')}`);
   });
 
-  test('R2: every table has all columns declared by 0001 -> 0009', async () => {
+  test('R2: every table has all columns declared by 0001 -> 0010', async () => {
     for (const [table, expected] of Object.entries(COLUMNS)) {
       const actual = await columnsOf(env.db, table);
       for (const column of expected) assert.ok(actual.includes(column), `${table}.${column} must exist`);
@@ -348,6 +355,41 @@ if (!d1Available) {
       "SELECT COUNT(*) AS n FROM google_drive_connections WHERE user_id = 'u1' AND revoked_at IS NULL",
     ).first();
     assert.equal(Number(active.n), 1);
+  });
+
+  test('R9: voice audio cache is user scoped and constrains stored audio metadata', async () => {
+    const key = 'a'.repeat(64);
+    const insert = ({
+      userId = 'v1', cacheKey = key, provider = 'elevenlabs', voice = 'voice-1',
+      mime = 'audio/mpeg', audio = 'YWJjZA==', bytes = 4,
+      created = '2026-12-15T00:00:00.000Z', expires = '2027-01-14T00:00:00.000Z',
+    } = {}) => env.db.prepare(
+      `INSERT INTO voice_audio_cache
+         (user_id, cache_key, provider, voice, mime_type, audio_base64, byte_length, created_at, expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(userId, cacheKey, provider, voice, mime, audio, bytes, created, expires).run();
+
+    await insert();
+    // Same key is isolated per user.
+    await insert({ userId: 'v2' });
+    await assert.rejects(() => insert(), /UNIQUE|PRIMARY KEY/i);
+    // Only allowlisted providers and audio types.
+    await assert.rejects(() => insert({ cacheKey: 'b'.repeat(64), provider: 'other' }), /CHECK constraint failed|constraint/i);
+    await assert.rejects(() => insert({ cacheKey: 'c'.repeat(64), mime: 'audio/flac' }), /CHECK constraint failed|constraint/i);
+    // Cache keys are SHA-256 hex and stored audio is bounded.
+    await assert.rejects(() => insert({ cacheKey: 'short' }), /CHECK constraint failed|constraint/i);
+    await assert.rejects(() => insert({ cacheKey: 'd'.repeat(64), bytes: 0 }), /CHECK constraint failed|constraint/i);
+    await assert.rejects(() => insert({ cacheKey: 'e'.repeat(64), bytes: 524289 }), /CHECK constraint failed|constraint/i);
+    await assert.rejects(() => insert({ cacheKey: 'f'.repeat(64), voice: '' }), /CHECK constraint failed|constraint/i);
+    // Expiry must be after creation.
+    await assert.rejects(
+      () => insert({
+        cacheKey: '1'.repeat(64),
+        created: '2026-12-15T00:00:00.000Z',
+        expires: '2026-12-15T00:00:00.000Z',
+      }),
+      /CHECK constraint failed|constraint/i,
+    );
   });
 
   test('R4: habit entries are unique per user, habit and date', async () => {
