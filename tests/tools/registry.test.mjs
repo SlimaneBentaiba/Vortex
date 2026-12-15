@@ -93,4 +93,12 @@ test('R6 registry: a goal breakdown needs explicit confirmation', () => {
     parameters: { modelProposal: proposal, confirmed: true },
   });
   assert.equal(call.tool, 'goal_breakdown_apply');
+  assert.deepEqual(call.parameters.modelProposal, proposal, 'the model proposal is passed through for strict validation');
+});
+
+test('R6 registry: R6 tool types are accepted by the runtime contracts', async () => {
+  const { TOOL_TYPES } = await import('../../worker/src/ai/contracts.js');
+  for (const tool of TOOL_NAMES) {
+    assert.ok(TOOL_TYPES.includes(tool), `${tool} must be allowed in task_steps.tool_type`);
+  }
 });

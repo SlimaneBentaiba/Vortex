@@ -463,11 +463,22 @@ export const TOOL_TYPES = Object.freeze([
   'web_search',
   'calendar_lookup',
   'task_create',
+  'task_update',
   'task_complete',
+  'task_delete',
+  'event_create',
+  'event_update',
+  'event_delete',
+  'goal_delete',
+  'goal_breakdown_apply',
+  'publish',
+  'share',
+  'message',
+  'reschedule_apply',
   'memory_write',
 ]);
 
-const TOOL_TYPE_RE = /^(web_search|calendar_lookup|task_create|task_complete|memory_write)$/;
+const TOOL_TYPE_RE = /^(web_search|calendar_lookup|task_create|task_update|task_complete|task_delete|event_create|event_update|event_delete|goal_delete|goal_breakdown_apply|publish|share|message|reschedule_apply|memory_write)$/;
 
 // Parameter size limits to prevent oversized/malformed parameter structures.
 const MAX_PARAMETER_KEYS = 20;

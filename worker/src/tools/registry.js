@@ -236,6 +236,7 @@ function validateValue(value, schema, path) {
     }
     case 'object': {
       if (!isPlainObject(value)) throw invalid(`${path} must be an object.`);
+      if (schema.additional === true && !schema.fields) return value;
       const keys = Object.keys(value);
       if (schema.minKeys !== undefined && keys.length < schema.minKeys) {
         throw invalid(`${path} must have at least ${schema.minKeys} field.`);
