@@ -103,6 +103,9 @@ export function createMemoryService({ repo, now = () => new Date(), newId = defa
 
     const cls = classifySensitivity([v.title, v.content, ...v.tags]);
     const sensitivity = maxSensitivity(v.sensitivity ?? 'normal', cls.level);
+    if (actor.kind === 'user' && confirmed === true && sensitivityRank(sensitivity) >= SENSITIVE_RANK) {
+      requireFreshAuth(actor, at);
+    }
     const needsConfirmation = sensitivityRank(sensitivity) >= SENSITIVE_RANK && !(actor.kind === 'user' && confirmed === true);
 
     const contentHash = await hashOf(v.type, v.title, v.content);
@@ -225,6 +228,9 @@ export function createMemoryService({ repo, now = () => new Date(), newId = defa
 
     const cls = classifySensitivity([next.title, next.content, ...next.tags]);
     const sensitivity = maxSensitivity(patch.sensitivity ?? rec.sensitivity, cls.level);
+    if (confirmed === true && sensitivityRank(sensitivity) >= SENSITIVE_RANK) {
+      requireFreshAuth(actor, at);
+    }
     const wasConfirmedSensitive = rec.verification === 'confirmed' && sensitivityRank(rec.sensitivity) >= SENSITIVE_RANK;
     const needsConfirmation = sensitivityRank(sensitivity) >= SENSITIVE_RANK && confirmed !== true && !wasConfirmedSensitive;
     if (needsConfirmation && rec.status !== 'pending_confirmation') throw new MemoryError('confirmation_required');

@@ -682,3 +682,74 @@ test('R2 audit: an invalid cursor is rejected with 400 invalid_input', async () 
     assert.equal(body.error, 'invalid_input');
   }
 });
+
+// ---- R11: confirmed sensitive create/update still require fresh auth ----
+
+test('R11 reauth: a stale token cannot confirm a sensitive memory on create', async () => {
+  if (!d1Available) return;
+  await resetDb();
+  const res = await call(await staleToken(), {
+    method: 'POST',
+    headers: { 'x-confirm': 'true' },
+    body: {
+      type: 'personal',
+      key: 'reauth-create-sensitive',
+      title: 'Health note',
+      content: 'My medical diagnosis and medication.',
+    },
+  });
+  await assertRejected(res, 401, 'reauth_required');
+  const list = await (await call(await sign(), { path: '/api/memories' })).json();
+  assert.equal(list.items.length, 0, 'the refused create must not store a memory');
+});
+
+test('R11 reauth: a stale token cannot confirm a sensitive memory on update', async () => {
+  if (!d1Available) return;
+  await resetDb();
+  const fresh = await sign();
+  const created = await (await call(fresh, {
+    method: 'POST',
+    body: { type: 'personal', key: 'reauth-update-sensitive', title: 'Note', content: 'Ordinary note.' },
+  })).json();
+  const res = await call(await staleToken(), {
+    path: `/api/memories/${created.memory.id}`,
+    method: 'PATCH',
+    headers: { 'if-match': created.memory.updatedAt, 'x-confirm': 'true' },
+    body: { content: 'My medical diagnosis and medication.' },
+  });
+  await assertRejected(res, 401, 'reauth_required');
+  const after = await (await call(fresh, { path: `/api/memories/${created.memory.id}` })).json();
+  assert.equal(after.content, 'Ordinary note.', 'the refused update must not change the memory');
+  assert.equal(after.status, 'active');
+});
+
+test('R11 reauth: a fresh token can confirm sensitive memory create and update', async () => {
+  if (!d1Available) return;
+  await resetDb();
+  const fresh = await sign();
+  const createdRes = await call(fresh, {
+    method: 'POST',
+    headers: { 'x-confirm': 'true' },
+    body: {
+      type: 'personal',
+      key: 'reauth-fresh-sensitive',
+      title: 'Health note',
+      content: 'My medical diagnosis and medication.',
+    },
+  });
+  assert.equal(createdRes.status, 201);
+  const created = await createdRes.json();
+  assert.equal(created.memory.status, 'active');
+  assert.equal(created.memory.verification, 'confirmed');
+
+  const updatedRes = await call(fresh, {
+    path: `/api/memories/${created.memory.id}`,
+    method: 'PATCH',
+    headers: { 'if-match': created.memory.updatedAt, 'x-confirm': 'true' },
+    body: { content: 'My medical diagnosis and medication changed.' },
+  });
+  assert.equal(updatedRes.status, 200);
+  const updated = await updatedRes.json();
+  assert.equal(updated.status, 'active');
+  assert.equal(updated.verification, 'confirmed');
+});
