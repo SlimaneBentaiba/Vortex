@@ -1,5 +1,5 @@
 // R9: voice audio cache repository on real SQLite (node:sqlite) with the full
-// 0001..0010 migration chain and on REAL local D1 (workerd via Wrangler).
+// 0001..0011 migration chain and on REAL local D1 (workerd via Wrangler).
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -15,7 +15,7 @@ const MIGRATIONS = [
   '0001_memory_core.sql', '0002_agent_runtime.sql', '0003_agent_runtime_fixes.sql',
   '0004_agent_runtime_limits.sql', '0005_agent_runtime_terminal_guards.sql',
   '0006_planner_schema.sql', '0007_notifications.sql', '0008_tools.sql',
-  '0009_google_drive.sql', '0010_voice.sql',
+  '0009_google_drive.sql', '0010_voice.sql', '0011_voice_cache_gemini.sql',
 ];
 const KEY = 'a'.repeat(64);
 const AUDIO = new TextEncoder().encode('fake-mp3-audio-bytes');
@@ -111,6 +111,7 @@ test('R9 SQLite: migration 0010 applies on top of 0001..0009 and enforces the sa
        (user_id, cache_key, provider, voice, mime_type, audio_base64, byte_length, created_at, expires_at)
      VALUES ('raw', ?, ?, 'v', ?, 'YWJjZA==', ?, ?, ?)`,
   ).run(key, provider, mime, bytes, created, expires);
+  rawInsert({ key: 'g'.repeat(64), provider: 'gemini' });
   assert.throws(() => rawInsert({ provider: 'other' }), /CHECK constraint failed|constraint/i);
   assert.throws(() => rawInsert({ key: 'b'.repeat(64), mime: 'audio/flac' }), /CHECK constraint failed|constraint/i);
   assert.throws(() => rawInsert({ key: 'short' }), /CHECK constraint failed|constraint/i);
@@ -145,6 +146,18 @@ test('R9 repository (D1): caches audio per user and misses when expired', { skip
   assert.equal(hit.mimeType, 'audio/mpeg');
   assert.deepEqual([...hit.audio], [...AUDIO]);
   assert.equal(await repo.getCachedAudio('uid-b', KEY), null);
+
+  const geminiKey = 'b'.repeat(64);
+  const geminiSaved = await repo.putCachedAudio('uid-gemini', sample({
+    cacheKey: geminiKey, provider: 'gemini', voice: 'Erinome',
+    mimeType: 'audio/wav', audio: new Uint8Array([4, 5, 6]),
+  }));
+  assert.equal(geminiSaved.provider, 'gemini');
+  const geminiHit = await repo.getCachedAudio('uid-gemini', geminiKey);
+  assert.equal(geminiHit.provider, 'gemini');
+  assert.equal(geminiHit.voice, 'Erinome');
+  assert.equal(geminiHit.mimeType, 'audio/wav');
+  assert.deepEqual([...geminiHit.audio], [4, 5, 6]);
 
   const row = await d1.db.prepare('SELECT * FROM voice_audio_cache WHERE user_id = ?').bind('uid-a').first();
   assert.equal(row.byte_length, AUDIO.length);

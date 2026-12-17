@@ -17,6 +17,7 @@ const MIGRATIONS = [
   '0008_tools.sql',
   '0009_google_drive.sql',
   '0010_voice.sql',
+  '0011_voice_cache_gemini.sql',
 ];
 
 const TABLES = [
@@ -157,7 +158,7 @@ if (!d1Available) {
   before(async () => { env = await startLocalD1(); });
   after(async () => { await env?.stop(); });
 
-  test('R2: every migration 0001 -> 0010 is recorded once and a second apply is a no-op', async () => {
+  test('R2: every migration 0001 -> 0011 is recorded once and a second apply is a no-op', async () => {
     const { results } = await env.db.prepare('SELECT name FROM d1_migrations ORDER BY id').all();
     assert.deepEqual(results.map((row) => row.name), MIGRATIONS);
     assert.match(env.secondRunOutput, /No migrations to apply|no migrations|up to date/i);
@@ -370,6 +371,8 @@ if (!d1Available) {
     ).bind(userId, cacheKey, provider, voice, mime, audio, bytes, created, expires).run();
 
     await insert();
+    // Gemini is the default provider and must be allowed by the cache constraint.
+    await insert({ cacheKey: '0'.repeat(64), provider: 'gemini', voice: 'Erinome', mime: 'audio/wav' });
     // Same key is isolated per user.
     await insert({ userId: 'v2' });
     await assert.rejects(() => insert(), /UNIQUE|PRIMARY KEY/i);
