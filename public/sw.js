@@ -82,6 +82,8 @@ async function networkFirst(request) {
 
 // ---- R5: Web Push ----
 
+const LISTEN_KINDS = new Set(['briefing', 'weekly_review', 'monthly_review', 'yearly_review']);
+
 self.addEventListener('push', (event) => {
   let data = {};
   try {
@@ -92,7 +94,10 @@ self.addEventListener('push', (event) => {
   const title = typeof data.title === 'string' && data.title ? data.title : 'VORTEX';
   const options = {
     body: typeof data.body === 'string' ? data.body : '',
-    data: { url: data.data && typeof data.data.url === 'string' ? data.data.url : './' },
+    data: {
+      url: data.data && typeof data.data.url === 'string' ? data.data.url : './',
+      kind: data.data && typeof data.data.kind === 'string' ? data.data.kind : '',
+    },
   };
   if (typeof data.tag === 'string' && data.tag) options.tag = data.tag;
   event.waitUntil(self.registration.showNotification(title, options));
@@ -100,14 +105,18 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const target = (event.notification.data && typeof event.notification.data.url === 'string')
-    ? event.notification.data.url
-    : './';
+  const data = event.notification.data || {};
+  const target = typeof data.url === 'string' ? data.url : './';
+  // Tap-to-listen only: ask the app to reveal the listen button; never play audio here.
+  const listenKind = typeof data.kind === 'string' && LISTEN_KINDS.has(data.kind) ? data.kind : null;
   event.waitUntil((async () => {
     const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     for (const client of clients) {
       if ('focus' in client) {
         await client.focus();
+        if (listenKind && typeof client.postMessage === 'function') {
+          client.postMessage({ type: 'voice-briefing', kind: listenKind });
+        }
         return;
       }
     }

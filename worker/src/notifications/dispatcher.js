@@ -25,6 +25,12 @@ import {
 const PUSH_TTL_SECONDS = 24 * 60 * 60;
 const MAX_SUBSCRIPTIONS = 20;
 const INBOX_SLOT = '21:00';
+const LISTEN_KINDS = new Set(['briefing', 'weekly_review', 'monthly_review', 'yearly_review']);
+
+/** Briefing and review notifications open the tap-to-listen prompt; others stay on the app. */
+export function pushUrlForKind(kind) {
+  return LISTEN_KINDS.has(kind) ? `./#listen=${kind}` : './';
+}
 
 function vapidConfig(env) {
   const publicKey = typeof env?.VAPID_PUBLIC_KEY === 'string' ? env.VAPID_PUBLIC_KEY.trim() : '';
@@ -64,7 +70,7 @@ async function sendToSubscriptions({
     title: message.title,
     body: message.body,
     tag: message.dedupeKey,
-    data: { kind: message.kind, url: './' },
+    data: { kind: message.kind, url: pushUrlForKind(message.kind) },
   });
   const urgency = message.kind === 'reminder' ? 'high' : 'normal';
   let okCount = 0;
