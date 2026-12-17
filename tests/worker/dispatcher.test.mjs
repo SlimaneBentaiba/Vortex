@@ -43,13 +43,14 @@ let realFetch;
 let pushCalls;
 
 beforeEach(async () => {
+  realFetch = globalThis.fetch;
+  pushCalls = [];
+  if (!d1) return;
   await d1.reset();
   repo = createNotificationsRepository(d1.db);
   planner = createPlannerRepository(d1.db);
   sub = await newSubscription();
   await repo.addSubscription('u1', sub);
-  pushCalls = [];
-  realFetch = globalThis.fetch;
 });
 
 afterEach(() => {
