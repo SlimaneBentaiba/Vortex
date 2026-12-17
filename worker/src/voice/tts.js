@@ -1,9 +1,11 @@
 // Text-to-speech service (R9) behind one interface.
 //
 // Providers:
-//   1. ElevenLabs free tier (ready-made voice, no cloning) when ELEVENLABS_API_KEY is set.
-//   2. Groq Orpheus fallback when GROQ_API_KEY is set.
-//   3. If all configured providers fail, callers get a VoiceError and the browser
+//   1. Gemini 3.8 TTS (default) when GEMINI_API_KEY is set: flash-lite primary,
+//      flash fallback model, prebuilt voice Erinome by default.
+//   2. ElevenLabs free tier (ready-made voice, no cloning) when ELEVENLABS_API_KEY is set.
+//   3. Groq Orpheus fallback when GROQ_API_KEY is set.
+//   4. If all configured providers fail, callers get a VoiceError and the browser
 //      UI falls back to speechSynthesis.
 //
 // Synthesized audio is cached per verified user in D1 when available. Only a
@@ -14,12 +16,26 @@ import { VoiceError, MAX_CACHED_AUDIO_BYTES } from './errors.js';
 import { createVoiceRepository } from './repository.js';
 
 export const MAX_TTS_TEXT_CHARS = 2000;
+export const GEMINI_TTS_MODELS = Object.freeze([
+  'gemini-3.8-flash-lite-tts',
+  'gemini-3.8-flash-tts',
+]);
+export const DEFAULT_GEMINI_TTS_VOICE = 'Erinome';
+export const DEFAULT_GEMINI_TTS_STYLE = 'Calm, poised, confident, measured pace, understated precision.';
 export const DEFAULT_ELEVENLABS_VOICE = '21m00Tcm4TlvDq8ikWAM';
 export const DEFAULT_ELEVENLABS_MODEL = 'eleven_multilingual_v2';
 export const DEFAULT_GROQ_TTS_MODEL = 'canopylabs/orpheus-v1-english';
 export const DEFAULT_GROQ_TTS_VOICE = 'autumn';
 
+const GEMINI_TTS_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 const ELEVEN_BASE = 'https://api.elevenlabs.io/v1/text-to-speech';
+const GEMINI_VOICES = new Set([
+  'Zephyr', 'Puck', 'Charon', 'Kore', 'Fenrir', 'Leda', 'Orus', 'Aoede',
+  'Callirrhoe', 'Autonoe', 'Enceladus', 'Iapetus', 'Umbriel', 'Algieba',
+  'Despina', 'Erinome', 'Algenib', 'Rasalgethi', 'Achernar', 'Alnilam',
+  'Schedar', 'Gacrux', 'Pulcherrima', 'Achird', 'Zubenelgenubi',
+  'Vindemiatrix', 'Sadachbia', 'Sadaltager', 'Sulafat',
+]);
 const GROQ_TTS_URL = 'https://api.groq.com/openai/v1/audio/speech';
 const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_USER_ID = 128;
@@ -38,6 +54,14 @@ const MIME_MAP = Object.freeze({
 
 function trimString(value) {
   return typeof value === 'string' ? value.trim() : '';
+}
+
+function geminiConfig(env) {
+  const apiKey = trimString(env?.GEMINI_API_KEY);
+  if (!apiKey) return null;
+  const rawVoice = trimString(env?.GEMINI_TTS_VOICE);
+  const voice = GEMINI_VOICES.has(rawVoice) ? rawVoice : DEFAULT_GEMINI_TTS_VOICE;
+  return { apiKey, voice, style: DEFAULT_GEMINI_TTS_STYLE };
 }
 
 function elevenConfig(env) {
@@ -62,6 +86,8 @@ function groqConfig(env) {
 
 function configuredProviders(env) {
   const providers = [];
+  const gemini = geminiConfig(env);
+  if (gemini) providers.push({ id: 'gemini', config: gemini });
   const eleven = elevenConfig(env);
   if (eleven) providers.push({ id: 'elevenlabs', config: eleven });
   const groq = groqConfig(env);
@@ -167,9 +193,10 @@ export function createTtsService(env, {
   }
 
   const providers = configuredProviders(env);
+  const gemini = geminiConfig(env);
   const eleven = elevenConfig(env);
   const groq = groqConfig(env);
-  const configTag = `${eleven?.voice ?? '-'}|${groq?.voice ?? '-'}`;
+  const configTag = `${gemini?.voice ?? '-'}|${eleven?.voice ?? '-'}|${groq?.voice ?? '-'}`;
 
   async function postForAudio(url, init) {
     const controller = new AbortController();
@@ -207,6 +234,148 @@ export function createTtsService(env, {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  function base64ToBytes(value) {
+    if (typeof value !== 'string' || value.length === 0 || value.length > 900000) {
+      throw new VoiceError('invalid_response', 'Speech provider returned no usable audio.');
+    }
+    try {
+      const binary = atob(value);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+      return bytes;
+    } catch {
+      throw new VoiceError('invalid_response', 'Speech provider returned unreadable audio.');
+    }
+  }
+
+  function wrapPcmAsWav(bytes, sampleRate = 24000) {
+    const header = new Uint8Array(44);
+    const view = new DataView(header.buffer);
+    const writeStr = (offset, value) => {
+      for (let i = 0; i < value.length; i += 1) header[offset + i] = value.charCodeAt(i);
+    };
+    writeStr(0, 'RIFF');
+    view.setUint32(4, 36 + bytes.length, true);
+    writeStr(8, 'WAVE');
+    writeStr(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, 'data');
+    view.setUint32(40, bytes.length, true);
+    const out = new Uint8Array(44 + bytes.length);
+    out.set(header, 0);
+    out.set(bytes, 44);
+    return out;
+  }
+
+  function normalizeGeminiAudio(bytes, rawMime) {
+    const mime = String(rawMime ?? '').split(';')[0].trim().toLowerCase();
+    if (mime === 'audio/l16' || mime === 'audio/pcm') {
+      const match = /rate=(\d+)/i.exec(String(rawMime ?? ''));
+      const rate = match ? Number(match[1]) : 24000;
+      const wrapped = wrapPcmAsWav(bytes, Number.isFinite(rate) && rate > 0 ? rate : 24000);
+      if (wrapped.byteLength > MAX_CACHED_AUDIO_BYTES) {
+        throw new VoiceError('invalid_response', 'Speech provider returned no usable audio.');
+      }
+      return { audio: wrapped, mimeType: 'audio/wav' };
+    }
+    const mimeType = normalizeAudioMime(rawMime);
+    if (!mimeType) {
+      throw new VoiceError('invalid_response', 'Speech provider returned an unsupported audio type.');
+    }
+    if (bytes.byteLength < 1 || bytes.byteLength > MAX_CACHED_AUDIO_BYTES) {
+      throw new VoiceError('invalid_response', 'Speech provider returned no usable audio.');
+    }
+    return { audio: bytes, mimeType };
+  }
+
+  async function generateGeminiModel(config, model, text) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const url = `${GEMINI_TTS_BASE}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(config.apiKey)}`;
+    try {
+      let response;
+      try {
+        response = await fetchImpl(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({
+            contents: [{
+              parts: [{
+                text,
+                speechMetadata: { style: config.style },
+              }],
+            }],
+            generationConfig: {
+              responseModalities: ['AUDIO'],
+              speechConfig: {
+                voiceConfig: { voice: config.voice },
+              },
+            },
+          }),
+          signal: controller.signal,
+        });
+      } catch (error) {
+        if (error?.name === 'AbortError') {
+          throw new VoiceError('timeout', 'Speech provider timed out.');
+        }
+        throw new VoiceError('provider_unavailable', 'Speech provider is unavailable.');
+      }
+      if (!response.ok) {
+        const quota = await responseHasQuota(response);
+        throw new VoiceError(
+          mapHttpError(response.status, quota),
+          'Speech provider request failed.',
+          { status: response.status },
+        );
+      }
+      let body;
+      try {
+        const raw = await response.text();
+        if (!raw || raw.length > 2_000_000) throw new Error('too large');
+        body = JSON.parse(raw);
+      } catch {
+        throw new VoiceError('invalid_response', 'Speech provider returned an unreadable response.');
+      }
+      const parts = body?.candidates?.[0]?.content?.parts;
+      const inline = Array.isArray(parts)
+        ? parts.map((part) => part?.inlineData ?? part?.inline_data).find((item) => item && typeof item === 'object')
+        : null;
+      if (!inline || typeof inline.data !== 'string') {
+        throw new VoiceError('invalid_response', 'Speech provider returned no usable audio.');
+      }
+      const rawMime = inline.mimeType ?? inline.mime_type;
+      const bytes = base64ToBytes(inline.data);
+      const audio = normalizeGeminiAudio(bytes, rawMime ?? 'audio/wav');
+      return { ...audio, provider: 'gemini', voice: config.voice };
+    } catch (error) {
+      if (error instanceof VoiceError) throw error;
+      if (error?.name === 'AbortError') {
+        throw new VoiceError('timeout', 'Speech provider timed out.');
+      }
+      throw new VoiceError('provider_unavailable', 'Speech provider is unavailable.');
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function generateGemini(config, text) {
+    let lastError = null;
+    for (const model of GEMINI_TTS_MODELS) {
+      try {
+        return await generateGeminiModel(config, model, text);
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    throw lastError ?? new VoiceError('provider_unavailable', 'Speech provider is unavailable.');
   }
 
   async function generateElevenLabs(config, text) {
@@ -271,9 +440,11 @@ export function createTtsService(env, {
     let result = null;
     for (const provider of providers) {
       try {
-        const generated = provider.id === 'elevenlabs'
-          ? await generateElevenLabs(provider.config, text)
-          : await generateGroq(provider.config, text);
+        const generated = provider.id === 'gemini'
+          ? await generateGemini(provider.config, text)
+          : provider.id === 'elevenlabs'
+            ? await generateElevenLabs(provider.config, text)
+            : await generateGroq(provider.config, text);
         result = {
           audio: generated.audio,
           mimeType: generated.mimeType,

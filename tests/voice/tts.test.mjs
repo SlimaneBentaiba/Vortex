@@ -306,3 +306,116 @@ test('R9 TTS normalizes audio MIME types and rejects unsupported ones', async ()
     assert.equal(result.mimeType, expected, header);
   }
 });
+
+const GEMINI_AUDIO_JSON = (bytes = AUDIO_WAV, mimeType = 'audio/wav') => JSON.stringify({
+  candidates: [{
+    content: {
+      parts: [{ inlineData: { mimeType, data: Buffer.from(bytes).toString('base64') } }],
+    },
+  }],
+});
+
+const geminiAudioResponse = (bytes = AUDIO_WAV, mimeType = 'audio/wav') => new Response(
+  GEMINI_AUDIO_JSON(bytes, mimeType),
+  { status: 200, headers: { 'Content-Type': 'application/json' } },
+);
+
+test('R10 Gemini TTS status is the default provider when GEMINI_API_KEY is set', () => {
+  const status = getTtsStatus({ GEMINI_API_KEY: 'gemini-secret-key' });
+  assert.deepEqual(status.providers, ['gemini']);
+  assert.equal(status.primary, 'gemini');
+  assert.equal(status.fallback, null);
+  assert.deepEqual(getTtsStatus({ ...ENV_BOTH, GEMINI_API_KEY: 'gemini-secret-key' }).providers,
+    ['gemini', 'elevenlabs', 'groq']);
+  assert.equal(JSON.stringify(status).includes('secret'), false);
+});
+
+test('R10 Gemini TTS sends verbatim text, style in speechMetadata, default voice Erinome, and caches', async () => {
+  const repo = memoryRepo();
+  const fetchImpl = fakeFetch(() => geminiAudioResponse());
+  const service = createTtsService({ GEMINI_API_KEY: 'gemini-secret-key' }, {
+    fetchImpl, repository: repo,
+  });
+
+  const first = await service.synthesize('uid-a', { text: 'Hello there' });
+  assert.equal(first.provider, 'gemini');
+  assert.equal(first.voice, 'Erinome');
+  assert.equal(first.mimeType, 'audio/wav');
+  assert.equal(first.cached, false);
+  assert.deepEqual([...first.audio], [...AUDIO_WAV]);
+  assert.equal(fetchImpl.calls.length, 1);
+
+  const call = fetchImpl.calls[0];
+  assert.equal(
+    call.url,
+    'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-lite-tts:generateContent?key=gemini-secret-key',
+  );
+  assert.equal(call.init.method, 'POST');
+  const body = JSON.parse(call.init.body);
+  const part = body.contents[0].parts[0];
+  assert.equal(part.text, 'Hello there');
+  assert.doesNotMatch(part.text, /calm|poised|style|pace/i);
+  assert.equal(part.speechMetadata.style,
+    'Calm, poised, confident, measured pace, understated precision.');
+  assert.deepEqual(body.generationConfig.responseModalities, ['AUDIO']);
+  assert.equal(body.generationConfig.speechConfig.voiceConfig.voice, 'Erinome');
+
+  const second = await service.synthesize('uid-a', { text: 'Hello there' });
+  assert.equal(second.cached, true);
+  assert.equal(second.provider, 'gemini');
+  assert.equal(fetchImpl.calls.length, 1);
+
+  // Voice allowlist override and safe fallback for an invalid voice.
+  const overrideFetch = fakeFetch(() => geminiAudioResponse());
+  const override = createTtsService({
+    GEMINI_API_KEY: 'gemini-secret-key', GEMINI_TTS_VOICE: 'Puck',
+  }, { fetchImpl: overrideFetch, repository: memoryRepo() });
+  await override.synthesize('uid-a', { text: 'Hi' });
+  assert.equal(
+    JSON.parse(overrideFetch.calls[0].init.body).generationConfig.speechConfig.voiceConfig.voice,
+    'Puck',
+  );
+  const invalidFetch = fakeFetch(() => geminiAudioResponse());
+  const invalid = createTtsService({
+    GEMINI_API_KEY: 'gemini-secret-key', GEMINI_TTS_VOICE: 'Bad Voice!',
+  }, { fetchImpl: invalidFetch, repository: memoryRepo() });
+  await invalid.synthesize('uid-a', { text: 'Hi' });
+  assert.equal(
+    JSON.parse(invalidFetch.calls[0].init.body).generationConfig.speechConfig.voiceConfig.voice,
+    'Erinome',
+  );
+});
+
+test('R10 Gemini TTS falls back from flash-lite to flash model and hides the API key', async () => {
+  const fetchImpl = fakeFetch((url) => {
+    if (String(url).includes('gemini-3.8-flash-lite-tts')) {
+      return new Response(JSON.stringify({ error: { status: 'RESOURCE_EXHAUSTED' } }), {
+        status: 429, headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return geminiAudioResponse();
+  });
+  const service = createTtsService({ GEMINI_API_KEY: 'gemini-secret-key' }, {
+    fetchImpl, repository: memoryRepo(),
+  });
+
+  const result = await service.synthesize('uid-a', { text: 'Fallback please' });
+  assert.equal(result.provider, 'gemini');
+  assert.deepEqual([...result.audio], [...AUDIO_WAV]);
+  assert.equal(fetchImpl.calls.length, 2);
+  assert.match(fetchImpl.calls[1].url, /models\/gemini-3\.8-flash-tts:generateContent\?key=/);
+
+  const failing = fakeFetch(() => new Response(JSON.stringify({ error: { message: 'bad' } }), {
+    status: 401, headers: { 'Content-Type': 'application/json' },
+  }));
+  const dead = createTtsService({ GEMINI_API_KEY: 'gemini-secret-key' }, {
+    fetchImpl: failing, repository: memoryRepo(),
+  });
+  await assert.rejects(dead.synthesize('uid-a', { text: 'Hello' }), (error) => {
+    assert.ok(error instanceof VoiceError);
+    assert.doesNotMatch(error.message, /gemini-secret-key|secret/i);
+    assert.doesNotMatch(JSON.stringify(error.attempts), /gemini-secret-key|secret/i);
+    assert.deepEqual(error.attempts, [{ provider: 'gemini', code: 'auth_failed' }]);
+    return true;
+  });
+});

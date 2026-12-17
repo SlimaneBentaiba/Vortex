@@ -4,7 +4,7 @@
 // `attempts` records only stable provider ids and error codes for fallback
 // diagnostics.
 
-export const VOICE_PROVIDERS = Object.freeze(['elevenlabs', 'groq']);
+export const VOICE_PROVIDERS = Object.freeze(['gemini', 'elevenlabs', 'groq']);
 export const VOICE_MIME_TYPES = Object.freeze(['audio/mpeg', 'audio/wav', 'audio/ogg']);
 export const MAX_CACHED_AUDIO_BYTES = 524288;
 
