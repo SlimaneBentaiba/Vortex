@@ -65,3 +65,29 @@ test('wrong method returns 405 with an Allow header', async () => {
   assert.equal(res.status, 405);
   assert.equal(res.headers.get('allow'), 'GET');
 });
+
+test('R11 unhandled errors log only sanitized name and code', async () => {
+  const marker = 'sk-TEST-ONLY-SECRET marker';
+  const originalError = console.error;
+  const calls = [];
+  console.error = (...args) => calls.push(args);
+  try {
+    const fakeRequest = {
+      url: `http://[invalid ${marker}`,
+      method: 'GET',
+      headers: new Headers({ Origin: 'https://evil.example' }),
+    };
+    const res = await worker.fetch(fakeRequest, ENV, {});
+    assert.equal(res.status, 500);
+    const body = await res.json();
+    assert.deepEqual(body, { error: 'internal_error', message: 'Something went wrong.' });
+  } finally {
+    console.error = originalError;
+  }
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], 'Unhandled Worker error:');
+  const meta = calls[0][1];
+  assert.equal(meta instanceof Error, false, 'full error object must not be logged');
+  assert.deepEqual(Object.keys(meta).sort(), ['code', 'name']);
+  assert.equal(JSON.stringify(calls[0]).includes(marker), false);
+});

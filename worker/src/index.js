@@ -78,7 +78,11 @@ export default {
     try {
       response = await route(request, env, ctx);
     } catch (error) {
-      console.error('Unhandled Worker error:', error);
+      const name = typeof error?.name === 'string' && error.name ? error.name.slice(0, 64) : 'Error';
+      const code = (typeof error?.code === 'string' || typeof error?.code === 'number')
+        ? String(error.code).slice(0, 64)
+        : 'unknown';
+      console.error('Unhandled Worker error:', { name, code });
       response = json({ error: 'internal_error', message: 'Something went wrong.' }, 500);
     }
     return withCors(request, env, response);
