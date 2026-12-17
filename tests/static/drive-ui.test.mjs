@@ -43,7 +43,7 @@ test('R7 UI: the Drive module is CSP-safe, has connect and disconnect, and uses 
 test('R7 UI: the service worker precaches the Drive module and bumped the cache version', () => {
   const shell = [...sw.match(/const SHELL = \[([\s\S]*?)\];/)[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
   assert.ok(shell.includes('js/ui/drive.js'));
-  assert.match(sw, /const CACHE_VERSION = 'v11'/);
+  assert.match(sw, /const CACHE_VERSION = 'v12'/);
 });
 
 test('R7 UI: main.js wires the Drive UI and the Drive API client', () => {
