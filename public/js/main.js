@@ -41,6 +41,9 @@ import {
   disconnectDrive,
   createDriveFile,
   findDriveFiles,
+  synthesizeSpeech,
+  transcribeAudio,
+  getVoiceBriefing,
 } from './api/client.js';
 import { createChat } from './ui/chat.js';
 import { createConversationsUI, parseConversationHash, conversationHash } from './ui/conversations.js';
@@ -51,7 +54,8 @@ import { createNotificationsUI } from './ui/notifications.js';
 import { createDriveUI } from './ui/drive.js';
 import { initComposer } from './ui/composer.js';
 import { initSidebar } from './ui/sidebar.js';
-import { initMicPlaceholder } from './voice/mic-placeholder.js';
+import { createVoicePlayer } from './voice/player.js';
+import { createVoiceRecorder } from './voice/recorder.js';
 import {
   signInWithGoogle,
   signOutUser,
@@ -60,7 +64,16 @@ import {
 
 const $ = (id) => document.getElementById(id);
 
-const chat = createChat({ log: $('chat-log'), emptyState: $('empty-state') });
+const voicePlayer = createVoicePlayer({
+  synthesize: synthesizeSpeech,
+  onStatus: (message) => say(message),
+});
+
+const chat = createChat({
+  log: $('chat-log'),
+  emptyState: $('empty-state'),
+  onSpeak: (text) => { void voicePlayer.speak(text, { kind: 'reply' }); },
+});
 
 const sidebar = initSidebar({
   sidebar: $('sidebar'),
@@ -260,98 +273,104 @@ function resetConversationView() {
   conversationsUI.clear();
 }
 
+async function submitTurn(text, { speak = false } = {}) {
+  // Disable composer while the request is in flight.
+  composer.setLoading(true);
+  chat.addUserMessage(text);
+  chat.showLoading();
+
+  try {
+    const result = await sendChat(text, currentConversationId);
+
+    if (result.conversationId && result.conversationId !== currentConversationId) {
+      const title = text.trim().replace(/\s+/g, ' ').slice(0, 60);
+      setCurrentConversation(result.conversationId, title);
+    }
+    if (result.conversationId) refreshConversations();
+
+    if (result.status === 'clarification_needed' && result.response) {
+      // Clarification is a valid assistant response even though Agent Core
+      // marks it as not-completed (ok=false). Do not replace it with an error.
+      chat.addAssistantMessage(result.response);
+      if (speak) void voicePlayer.speak(result.response, { kind: 'reply' });
+    } else if (result.ok) {
+      // Display the Agent Core response.
+      const responseText = result.response || '(no response)';
+      chat.addAssistantMessage(responseText, result.model);
+      if (speak) void voicePlayer.speak(responseText, { kind: 'reply' });
+
+      // Show a user-friendly note when no eligible free model is available.
+      if (result.status === 'unavailable') {
+        chat.addError(
+          'No verified free AI model is currently available to process your message. ' +
+          'Please try again later.'
+        );
+      }
+    } else {
+      // Handle error cases safely.
+      let message = 'Failed to send your message. Please try again.';
+      if (result.error === 'unauthorized') {
+        message = 'Your session has expired. Please sign in again.';
+      } else if (result.error === 'forbidden') {
+        message = 'This account is not authorized to use VORTEX.';
+      } else if (result.error === 'no_key') {
+        message = 'The AI provider is not configured. Please contact the owner.';
+      } else if (result.error === 'rate_limited') {
+        message = 'The AI provider is rate-limited right now. Please wait a moment and try again.';
+      } else if (result.error === 'providers_failed') {
+        message = 'The AI providers are temporarily unavailable. Please try again later.';
+      } else if (result.error === 'no_capable_model') {
+        message = 'No available free AI model can handle this request right now. Please try again later.';
+      } else if (result.error === 'unavailable') {
+        message =
+          'No verified free AI model is currently available to process your message. ' +
+          'Please try again later.';
+      } else if (result.error === 'rate_limit_exceeded') {
+        message = result.retryAfter
+          ? `You're sending messages too quickly. Please try again in ${result.retryAfter} seconds.`
+          : "You're sending messages too quickly. Please try again shortly.";
+      } else if (result.error === 'not_found') {
+        message = 'That chat no longer exists. Start a new chat and try again.';
+        setCurrentConversation(null, null);
+        refreshConversations();
+      } else if (result.error === 'invalid_input') {
+        message = 'Your message could not be processed. Please check it and try again.';
+      } else if (result.error === 'timed_out') {
+        message = 'The request timed out. Please try again.';
+      } else if (result.error === 'unreachable') {
+        message = 'Cannot reach the backend. Please check your connection.';
+      } else if (result.error === 'unconfigured') {
+        message = 'The backend is not configured yet.';
+      }
+      chat.addError(message);
+    }
+
+    if (result.memoryProposal) {
+      chat.addMemoryProposal(result.memoryProposal, {
+        onConfirm: (proposal) => createMemory(
+          {
+            type: proposal.type || 'personal',
+            title: proposal.title,
+            content: proposal.content,
+          },
+          { confirmed: true },
+        ),
+      });
+    }
+  } catch {
+    chat.addError('Failed to send your message. Please try again.');
+  } finally {
+    chat.hideLoading();
+    composer.setLoading(false);
+  }
+}
+
 const composer = initComposer({
   form: $('composer'),
   input: $('message-input'),
   sendButton: $('send-button'),
   async onSend(text) {
-    // Disable composer while the request is in flight.
-    composer.setLoading(true);
-    chat.addUserMessage(text);
-    chat.showLoading();
-
-    try {
-      const result = await sendChat(text, currentConversationId);
-
-      if (result.conversationId && result.conversationId !== currentConversationId) {
-        const title = text.trim().replace(/\s+/g, ' ').slice(0, 60);
-        setCurrentConversation(result.conversationId, title);
-      }
-      if (result.conversationId) refreshConversations();
-
-      if (result.status === 'clarification_needed' && result.response) {
-        // Clarification is a valid assistant response even though Agent Core
-        // marks it as not-completed (ok=false). Do not replace it with an error.
-        chat.addAssistantMessage(result.response);
-      } else if (result.ok) {
-        // Display the Agent Core response.
-        const responseText = result.response || '(no response)';
-        chat.addAssistantMessage(responseText, result.model);
-
-        // Show a user-friendly note when no eligible free model is available.
-        if (result.status === 'unavailable') {
-          chat.addError(
-            'No verified free AI model is currently available to process your message. ' +
-            'Please try again later.'
-          );
-        }
-      } else {
-        // Handle error cases safely.
-        let message = 'Failed to send your message. Please try again.';
-        if (result.error === 'unauthorized') {
-          message = 'Your session has expired. Please sign in again.';
-        } else if (result.error === 'forbidden') {
-          message = 'This account is not authorized to use VORTEX.';
-        } else if (result.error === 'no_key') {
-          message = 'The AI provider is not configured. Please contact the owner.';
-        } else if (result.error === 'rate_limited') {
-          message = 'The AI provider is rate-limited right now. Please wait a moment and try again.';
-        } else if (result.error === 'providers_failed') {
-          message = 'The AI providers are temporarily unavailable. Please try again later.';
-        } else if (result.error === 'no_capable_model') {
-          message = 'No available free AI model can handle this request right now. Please try again later.';
-        } else if (result.error === 'unavailable') {
-          message =
-            'No verified free AI model is currently available to process your message. ' +
-            'Please try again later.';
-        } else if (result.error === 'rate_limit_exceeded') {
-          message = result.retryAfter
-            ? `You're sending messages too quickly. Please try again in ${result.retryAfter} seconds.`
-            : "You're sending messages too quickly. Please try again shortly.";
-        } else if (result.error === 'not_found') {
-          message = 'That chat no longer exists. Start a new chat and try again.';
-          setCurrentConversation(null, null);
-          refreshConversations();
-        } else if (result.error === 'invalid_input') {
-          message = 'Your message could not be processed. Please check it and try again.';
-        } else if (result.error === 'timed_out') {
-          message = 'The request timed out. Please try again.';
-        } else if (result.error === 'unreachable') {
-          message = 'Cannot reach the backend. Please check your connection.';
-        } else if (result.error === 'unconfigured') {
-          message = 'The backend is not configured yet.';
-        }
-        chat.addError(message);
-      }
-
-      if (result.memoryProposal) {
-        chat.addMemoryProposal(result.memoryProposal, {
-          onConfirm: (proposal) => createMemory(
-            {
-              type: proposal.type || 'personal',
-              title: proposal.title,
-              content: proposal.content,
-            },
-            { confirmed: true },
-          ),
-        });
-      }
-    } catch {
-      chat.addError('Failed to send your message. Please try again.');
-    } finally {
-      chat.hideLoading();
-      composer.setLoading(false);
-    }
+    await submitTurn(text);
   },
 });
 
@@ -373,7 +392,105 @@ function say(message) {
   clearTimeout(hintTimer);
   hintTimer = setTimeout(() => { hint.textContent = defaultHint; }, 5000);
 }
-initMicPlaceholder({ button: $('mic-button'), say });
+// ---- R9: Voice input, spoken replies and tap-to-listen briefing ----
+
+const micButton = $('mic-button');
+const listenButton = $('listen-button');
+const LISTEN_KINDS = new Set(['briefing', 'weekly_review', 'monthly_review', 'yearly_review']);
+let listenKind = 'briefing';
+
+const voiceRecorder = createVoiceRecorder({
+  transcribe: (blob) => transcribeAudio(blob),
+  onTranscript: (text) => {
+    void submitTurn(text, { speak: true });
+  },
+  onError: (message) => say(message),
+  onStateChange: (state) => {
+    if (!micButton) return;
+    if (state === 'recording') {
+      micButton.setAttribute('aria-pressed', 'true');
+      micButton.setAttribute('aria-label', 'Stop recording');
+      say('Recording… tap the microphone to stop.');
+    } else if (state === 'processing') {
+      micButton.setAttribute('aria-pressed', 'false');
+      micButton.setAttribute('aria-label', 'Transcribing voice input');
+      say('Transcribing…');
+    } else {
+      micButton.setAttribute('aria-pressed', 'false');
+      micButton.setAttribute('aria-label', 'Voice input');
+    }
+  },
+});
+
+if (micButton) {
+  if (!voiceRecorder.isSupported()) {
+    micButton.setAttribute('aria-disabled', 'true');
+    micButton.setAttribute('aria-label', 'Voice input (not available in this browser)');
+  }
+  micButton.addEventListener('click', async () => {
+    if (voiceRecorder.getState() === 'recording') {
+      voiceRecorder.stop();
+      return;
+    }
+    if (voiceRecorder.getState() === 'processing') return;
+    voicePlayer.stop();
+    const result = await voiceRecorder.start();
+    if (!result.ok && result.error === 'unsupported') {
+      micButton.setAttribute('aria-disabled', 'true');
+    }
+  });
+}
+
+function showListenButton(kind) {
+  listenKind = LISTEN_KINDS.has(kind) ? kind : 'briefing';
+  if (!listenButton) return;
+  listenButton.hidden = false;
+  listenButton.setAttribute(
+    'aria-label',
+    listenKind === 'briefing' ? "Listen to today's briefing" : 'Listen to your review',
+  );
+}
+
+async function playBriefing(kind = listenKind) {
+  const result = await getVoiceBriefing(kind);
+  if (!result.ok) {
+    say(result.error === 'unauthorized'
+      ? 'Your session has expired. Please sign in again.'
+      : 'Could not load your briefing right now. Please try again.');
+    return;
+  }
+  say(result.title || 'Briefing');
+  await voicePlayer.speak(result.text, { kind: 'briefing' });
+}
+
+if (listenButton) {
+  listenButton.addEventListener('click', () => { void playBriefing(); });
+}
+
+function listenKindFromHash() {
+  const hash = window.location.hash || '';
+  const match = /^#listen(?:[=-]([a-z_]+))?$/.exec(hash);
+  if (!match) return null;
+  const kind = match[1] || 'briefing';
+  return LISTEN_KINDS.has(kind) ? kind : 'briefing';
+}
+
+function handleListenIntent() {
+  const kind = listenKindFromHash();
+  if (kind) showListenButton(kind);
+}
+
+window.addEventListener('hashchange', handleListenIntent);
+handleListenIntent();
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.addEventListener('message', (event) => {
+    const data = event.data;
+    if (data && data.type === 'voice-briefing') {
+      showListenButton(typeof data.kind === 'string' ? data.kind : 'briefing');
+    }
+  });
+}
 
 // Backend status chip.
 const BACKEND_TEXT = {

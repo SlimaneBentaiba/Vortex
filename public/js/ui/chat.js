@@ -36,9 +36,9 @@ function proposalErrorMessage(error) {
 }
 
 /**
- * @param {{ log: HTMLElement, emptyState: HTMLElement }} els
+ * @param {{ log: HTMLElement, emptyState: HTMLElement, onSpeak?: (text: string) => void }} els
  */
-export function createChat({ log, emptyState }) {
+export function createChat({ log, emptyState, onSpeak }) {
   function scrollToEnd() {
     log.scrollTop = log.scrollHeight;
   }
@@ -77,6 +77,17 @@ export function createChat({ log, emptyState }) {
         meta.className = 'message__meta';
         meta.textContent = [modelInfo.provider, modelInfo.model].filter(Boolean).join(' · ');
         el.append(meta);
+      }
+      if (typeof onSpeak === 'function') {
+        const speakButton = document.createElement('button');
+        speakButton.type = 'button';
+        speakButton.className = 'icon-button message__speak';
+        speakButton.setAttribute('aria-label', 'Listen to this reply');
+        speakButton.textContent = '🔊';
+        speakButton.addEventListener('click', () => {
+          if (typeof onSpeak === 'function') onSpeak(text);
+        });
+        el.append(speakButton);
       }
       append(el);
     },

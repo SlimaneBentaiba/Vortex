@@ -99,6 +99,13 @@
           <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
         </button>
         <h1 class="topbar__title">New chat</h1>
+        <button class="icon-button topbar__listen" id="listen-button" type="button"
+                aria-label="Listen to today's briefing" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M4 9v6h4l5 4V5L8 9H4z"/>
+            <path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/>
+          </svg>
+        </button>
       </header>
 
       <main class="chat">
@@ -120,9 +127,9 @@
           <textarea class="composer__input" id="message-input" name="message" rows="1"
                     placeholder="Ask anything" aria-describedby="composer-hint"></textarea>
 
-          <!-- Placeholder only: aria-disabled keeps it focusable so its status can be announced. -->
+          <!-- Voice input: enabled when the browser supports microphone recording. -->
           <button class="icon-button composer__mic" id="mic-button" type="button"
-                  aria-label="Voice input (not available yet)" aria-disabled="true">
+                  aria-label="Voice input" aria-pressed="false">
             <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
               <rect x="9" y="3" width="6" height="11" rx="3"/>
               <path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>
