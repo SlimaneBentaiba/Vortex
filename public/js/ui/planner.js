@@ -95,6 +95,8 @@ export function createPlannerUI({ doc = document, api = {} } = {}) {
     state.view = name;
     for (const [key, panel] of Object.entries(panels)) {
       if (panel) panel.hidden = key !== name;
+      const tab = $(`plan-tab-${key}`);
+      if (tab) tab.ariaPressed = String(key === name);
     }
     view.hidden = false;
     if (name === 'day') refreshDay();
@@ -266,6 +268,7 @@ export function createPlannerUI({ doc = document, api = {} } = {}) {
     for (let day = 1; day <= monthDays(state.month); day += 1) {
       const date = `${state.month}-${String(day).padStart(2, '0')}`;
       const cell = el('div', 'planner__day');
+      if (date === state.today) cell.ariaCurrent = 'date';
       cell.append(el('span', 'planner__day-number', String(day)));
       for (const title of eventMap.get(date) || []) cell.append(el('span', 'planner__event', title));
       for (const title of taskMap.get(date) || []) cell.append(el('span', 'planner__task', title));
@@ -321,6 +324,9 @@ export function createPlannerUI({ doc = document, api = {} } = {}) {
 
   $('nav-today')?.addEventListener('click', () => showPanel('day'));
   $('nav-planner')?.addEventListener('click', () => showPanel('month'));
+  for (const name of Object.keys(panels)) {
+    $(`plan-tab-${name}`)?.addEventListener('click', () => showPanel(name));
+  }
   $('month-prev')?.addEventListener('click', () => { state.month = addMonths(state.month, -1); refreshMonth(); });
   $('month-next')?.addEventListener('click', () => { state.month = addMonths(state.month, 1); refreshMonth(); });
 

@@ -1,50 +1,57 @@
 /* VORTEX base: design tokens, reset, accessibility helpers.
-   Light and dark themes follow the operating system setting.
-   System fonts only: free, fast, no external requests, works offline. */
+   One AMOLED theme. System fonts only: no external requests, works offline. */
 
 :root {
   color-scheme: dark;
 
-  /* AMOLED Black + White theme (ChatGPT-inspired) */
-  --paper: #000000;         /* pure AMOLED black background */
-  --surface: #000000;       /* composer, cards, hover */
-  --ink: #ffffff;           /* crisp white text */
-  --ink-soft: #8e8ea0;      /* muted secondary text */
-  --line: rgba(255, 255, 255, 0.12);
-  --current: #ffffff;       /* clean white accent */
+  /* Canvas and layered surfaces */
+  --paper: #000000;
+  --surface: #000000;
+  --surface-1: #0a0a0b;
+  --surface-2: #121214;
+  --surface-3: #1b1b1f;
+
+  /* Text and accents */
+  --ink: #f5f5f7;
+  --ink-soft: #a1a1aa;
+  --current: #ffffff;
   --on-current: #000000;
   --eddy: #e0a83c;
-  --ok: #10a37f;
+  --ok: #30c48d;
   --warn: #f0a24b;
+  --danger: #ff6b6b;
+
+  /* Liquid glass */
+  --line: rgba(255, 255, 255, 0.09);
+  --line-strong: rgba(255, 255, 255, 0.14);
+  --fill: rgba(255, 255, 255, 0.045);
+  --fill-hover: rgba(255, 255, 255, 0.09);
+  --glass: rgba(16, 16, 19, 0.74);
+  --specular: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  --blur: blur(24px) saturate(160%);
+  --lift: 0 16px 48px rgba(0, 0, 0, 0.7);
+
+  /* Shape, space, motion */
+  --radius-s: 0.625rem;
+  --radius-m: 1rem;
+  --radius-l: 1.5rem;
+  --radius-pill: 999px;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --fast: 150ms;
+  --med: 260ms;
 
   --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI Variable Text",
-          "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-
-  --radius-s: 0.5rem;
-  --radius-m: 0.875rem;
-  --radius-l: 1.25rem;
-  --sidebar-width: 17rem;
-  --column: 44rem;          /* max chat line length, roughly 70 characters */
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --paper: #000000;
-    --surface: #000000;
-    --ink: #ffffff;
-    --ink-soft: #8e8ea0;
-    --line: rgba(255, 255, 255, 0.12);
-    --current: #ffffff;
-    --on-current: #000000;
-    --eddy: #e0a83c;
-    --ok: #10a37f;
-    --warn: #f0a24b;
-  }
+          "Segoe UI", Roboto, "Noto Sans Arabic", "Helvetica Neue", Arial, sans-serif;
+  --sidebar-width: 17.5rem;
+  --column: 44rem;
 }
 
 *, *::before, *::after { box-sizing: border-box; }
 
-html { -webkit-text-size-adjust: 100%; }
+/* Author display rules must never defeat the hidden attribute. */
+[hidden] { display: none !important; }
+
+html { -webkit-text-size-adjust: 100%; background: var(--paper); }
 
 body {
   margin: 0;
@@ -54,13 +61,20 @@ body {
   font-size: 1rem;
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
 }
 
-h1, h2, p, ul { margin: 0; padding: 0; }
+h1, h2, h3, p, ul { margin: 0; padding: 0; }
 ul { list-style: none; }
-button, textarea { font: inherit; color: inherit; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { touch-action: manipulation; }
 
-/* Visible keyboard focus everywhere. */
+/* Arabic and English each take their own direction, even in shared lists. */
+input[type="text"], input:not([type]), textarea { unicode-bidi: plaintext; text-align: start; }
+
+::selection { background: rgba(255, 255, 255, 0.28); }
+* { scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.16) transparent; }
+
 :focus-visible {
   outline: 2px solid var(--current);
   outline-offset: 2px;
@@ -92,9 +106,26 @@ button, textarea { font: inherit; color: inherit; }
 }
 .skip-link:focus { top: 0.75rem; }
 
+/* Reduced motion: no movement or looping; keep short cross-fades for feedback. */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
+  *, *::before, *::after, ::backdrop {
     animation: none !important;
-    transition: none !important;
+    transition-property: opacity, color, background-color, border-color !important;
+    transition-duration: 120ms !important;
+    transition-delay: 0s !important;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root { --glass: #121214; --blur: none; }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --glass: #000000;
+    --blur: none;
+    --line: rgba(255, 255, 255, 0.45);
+    --line-strong: rgba(255, 255, 255, 0.7);
+    --ink-soft: #d4d4d8;
   }
 }

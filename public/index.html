@@ -75,7 +75,7 @@
           <div id="signed-in-view" class="auth-hidden">
             <p class="account visually-hidden" id="account-email"></p>
             <button class="nav__item nav__item--action" id="sign-out-button" type="button">
-              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M17 3l-5 5 5 5V1H1v2h2v14h2V8h10v12h2V8h2V5z"/></svg>
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M10 4H5v16h5M15 8l4 4-4 4M19 12H9"/></svg>
               Sign out
             </button>
           </div>
@@ -139,10 +139,16 @@
           <button class="send-button" id="send-button" type="submit" disabled>Send</button>
         </form>
 
-        <p class="composer__hint visually-hidden" id="composer-hint" role="status"></p>
+        <p class="composer__hint" id="composer-hint" role="status"></p>
       </main>
 
       <section class="planner" id="planner-view" aria-label="Planner" hidden>
+        <div class="segmented" role="group" aria-label="Planner sections">
+          <button class="segmented__button" id="plan-tab-day" type="button" aria-pressed="true">My Day</button>
+          <button class="segmented__button" id="plan-tab-month" type="button" aria-pressed="false">Month</button>
+          <button class="segmented__button" id="plan-tab-goals" type="button" aria-pressed="false">Goals</button>
+        </div>
+
         <div class="planner__panel" id="plan-panel-day">
           <h2 class="planner__heading">My Day</h2>
 
