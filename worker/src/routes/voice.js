@@ -6,6 +6,7 @@
 // error messages.
 
 import { requireAuth } from '../lib/auth.js';
+import { consumeChatRateLimit } from '../lib/chat-rate-limit.js';
 import { json, readJsonBody } from '../lib/http.js';
 import { VoiceError } from '../voice/errors.js';
 import { createVoiceRepository } from '../voice/repository.js';
@@ -33,6 +34,15 @@ function badRequest(message, status = 400) {
 
 function internalError() {
   return json({ error: 'internal_error', message: 'Voice operation failed.' }, 500);
+}
+
+function rateLimitResponse(retryAfter) {
+  const seconds = Number.isFinite(retryAfter) && retryAfter > 0 ? Math.ceil(retryAfter) : 60;
+  return json({
+    error: 'rate_limit_exceeded',
+    message: 'Too many voice requests. Please slow down and try again later.',
+    retryAfter: seconds,
+  }, 429, { 'Retry-After': String(seconds) });
 }
 
 function ttsError(error) {
@@ -191,6 +201,8 @@ async function handleBriefing(user, request, env) {
 }
 
 async function handleTts(user, request, env) {
+  const limit = consumeChatRateLimit(user.uid);
+  if (!limit.allowed) return rateLimitResponse(limit.retryAfter);
   const parsed = await readJsonObject(request);
   if (parsed.error) return parsed.error;
 
@@ -223,6 +235,8 @@ async function handleTts(user, request, env) {
 }
 
 async function handleTranscribe(user, request, env) {
+  const limit = consumeChatRateLimit(user.uid);
+  if (!limit.allowed) return rateLimitResponse(limit.retryAfter);
   const contentType = (request.headers.get('content-type') || '').toLowerCase();
   if (!contentType.startsWith('multipart/form-data')) {
     return badRequest('Content-Type must be multipart/form-data.');

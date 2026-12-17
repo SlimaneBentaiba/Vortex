@@ -485,3 +485,56 @@ test('R9 transcription maps provider failures and missing configuration safely',
   assert.equal((await unconfigured.json()).error, 'stt_unavailable');
   assert.equal(providerCalls.length, before);
 });
+
+test('R11 voice TTS is rate limited per verified user with Retry-After', { skip: d1Skip }, async () => {
+  const tokenA = await sign('uid-a');
+  const tokenB = await sign('uid-b');
+  for (let i = 0; i < 20; i += 1) {
+    const res = await call(tokenA, {
+      path: '/api/voice/tts', method: 'POST', body: { text: 'Rate limit sentence' },
+    });
+    assert.equal(res.status, 200, `request ${i + 1}`);
+  }
+  const limited = await call(tokenA, {
+    path: '/api/voice/tts', method: 'POST', body: { text: 'One too many' },
+  });
+  assert.equal(limited.status, 429);
+  assert.match(limited.headers.get('Retry-After'), /^\d+$/);
+  const body = await limited.json();
+  assert.equal(body.error, 'rate_limit_exceeded');
+  assert.ok(body.retryAfter >= 1);
+
+  const otherUser = await call(tokenB, {
+    path: '/api/voice/tts', method: 'POST', body: { text: 'Other user sentence' },
+  });
+  assert.equal(otherUser.status, 200, 'another verified user has a separate bucket');
+});
+
+test('R11 voice transcription is rate limited per verified user with Retry-After', { skip: d1Skip }, async () => {
+  const tokenA = await sign('uid-a');
+  const tokenB = await sign('uid-b');
+  const form = () => {
+    const f = new FormData();
+    f.append('audio', new Blob([new Uint8Array([1, 2, 3])], { type: 'audio/webm' }), 'a.webm');
+    return f;
+  };
+  for (let i = 0; i < 20; i += 1) {
+    const res = await call(tokenA, {
+      path: '/api/voice/transcribe', method: 'POST', body: form(),
+    });
+    assert.equal(res.status, 200, `request ${i + 1}`);
+  }
+  const limited = await call(tokenA, {
+    path: '/api/voice/transcribe', method: 'POST', body: form(),
+  });
+  assert.equal(limited.status, 429);
+  assert.match(limited.headers.get('Retry-After'), /^\d+$/);
+  const body = await limited.json();
+  assert.equal(body.error, 'rate_limit_exceeded');
+  assert.ok(body.retryAfter >= 1);
+
+  const otherUser = await call(tokenB, {
+    path: '/api/voice/transcribe', method: 'POST', body: form(),
+  });
+  assert.equal(otherUser.status, 200, 'another verified user has a separate bucket');
+});
