@@ -31,6 +31,7 @@ const SHELL = [
   'js/ui/sidebar.js',
   'js/voice/mic-placeholder.js',
   'js/voice/player.js',
+  'js/voice/recorder.js',
   'icons/icon.svg',
   'icons/icon-180.png',
   'icons/icon-192.png',
