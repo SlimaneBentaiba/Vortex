@@ -538,3 +538,58 @@ test('R11 voice transcription is rate limited per verified user with Retry-After
   });
   assert.equal(otherUser.status, 200, 'another verified user has a separate bucket');
 });
+
+test('R11 transcription rejects an oversized chunked body without Content-Length before parsing', { skip: d1Skip }, async () => {
+  const token = await sign('uid-a');
+  const boundary = '----vortex-audit-boundary';
+  const encoder = new TextEncoder();
+  const head = encoder.encode(
+    `--${boundary}\r\nContent-Disposition: form-data; name="audio"; filename="max.webm"\r\n`
+    + 'Content-Type: audio/webm\r\n\r\n',
+  );
+  const between = encoder.encode(
+    `\r\n--${boundary}\r\nContent-Disposition: form-data; name="padding"\r\n\r\n`,
+  );
+  const suffix = encoder.encode(`\r\n--${boundary}--\r\n`);
+  const audioBytes = 8 * 1024 * 1024;
+  const paddingBytes = 100_000;
+  let stage = 0;
+  let sentAudio = 0;
+  let sentPadding = 0;
+  const stream = new ReadableStream({
+    pull(controller) {
+      if (stage === 0) { controller.enqueue(head); stage = 1; return; }
+      if (sentAudio < audioBytes) {
+        const size = Math.min(64 * 1024, audioBytes - sentAudio);
+        controller.enqueue(new Uint8Array(size));
+        sentAudio += size;
+        return;
+      }
+      if (stage === 1) { controller.enqueue(between); stage = 2; return; }
+      if (sentPadding < paddingBytes) {
+        const size = Math.min(64 * 1024, paddingBytes - sentPadding);
+        controller.enqueue(new Uint8Array(size).fill(0x61));
+        sentPadding += size;
+        return;
+      }
+      if (stage === 2) { controller.enqueue(suffix); stage = 3; return; }
+      controller.close();
+    },
+  });
+  const request = new Request('http://worker.test/api/voice/transcribe', {
+    method: 'POST',
+    headers: {
+      'CF-Connecting-IP': '203.0.113.1',
+      Authorization: `Bearer ${token}`,
+      'Content-Type': `multipart/form-data; boundary=${boundary}`,
+    },
+    body: stream,
+    duplex: 'half',
+  });
+  assert.equal(request.headers.get('content-length'), null);
+  const before = providerCalls.length;
+  const res = await worker.fetch(request, { ...ENV, DB: d1?.db }, {});
+  assert.equal(res.status, 413);
+  assert.equal((await res.json()).error, 'invalid_input');
+  assert.equal(providerCalls.length, before);
+});

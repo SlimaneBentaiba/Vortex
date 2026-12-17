@@ -234,10 +234,40 @@ async function handleTts(user, request, env) {
   });
 }
 
+async function readBoundedBody(request, maxBytes) {
+  if (!request.body) return { bytes: new Uint8Array(0) };
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        try { await reader.cancel(); } catch { /* ignore */ }
+        return { tooLarge: true };
+      }
+      chunks.push(value);
+    }
+  } finally {
+    try { reader.releaseLock(); } catch { /* ignore */ }
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { bytes };
+}
+
 async function handleTranscribe(user, request, env) {
   const limit = consumeChatRateLimit(user.uid);
   if (!limit.allowed) return rateLimitResponse(limit.retryAfter);
-  const contentType = (request.headers.get('content-type') || '').toLowerCase();
+  const contentTypeHeader = request.headers.get('content-type') || '';
+  const contentType = contentTypeHeader.toLowerCase();
   if (!contentType.startsWith('multipart/form-data')) {
     return badRequest('Content-Type must be multipart/form-data.');
   }
@@ -249,9 +279,14 @@ async function handleTranscribe(user, request, env) {
     }
   }
 
+  const body = await readBoundedBody(request, MAX_TRANSCRIBE_REQUEST_BYTES);
+  if (body.tooLarge) return badRequest('Audio recording is too large.', 413);
+
   let form;
   try {
-    form = await request.formData();
+    form = await new Response(body.bytes, {
+      headers: { 'Content-Type': contentTypeHeader },
+    }).formData();
   } catch {
     return badRequest('Invalid multipart body.');
   }
