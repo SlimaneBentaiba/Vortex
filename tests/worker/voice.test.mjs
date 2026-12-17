@@ -269,6 +269,28 @@ test('R9 TTS synthesizes, caches per user and never stores plaintext text', { sk
   }
 });
 
+test('R11 TTS refuses sensitive and secret text with browser fallback and no provider call', { skip: d1Skip }, async () => {
+  const token = await sign('uid-a');
+  const secretText = `My API key is ${'sk-'}${'a'.repeat(26)}`;
+  for (const text of [
+    'My medical diagnosis and medication.',
+    'I feel suicidal and depressed.',
+    secretText,
+  ]) {
+    const res = await call(token, {
+      path: '/api/voice/tts', method: 'POST', body: { text },
+    });
+    assert.equal(res.status, 422);
+    const body = await res.json();
+    assert.equal(body.error, 'sensitive_text');
+    assert.equal(body.fallback, 'browser');
+    assert.match(body.message, /browser voice/i);
+    assert.equal(JSON.stringify(body).includes(text), false);
+    assert.equal(JSON.stringify(body).includes('sk-'), false);
+  }
+  assert.equal(providerCalls.length, 0);
+});
+
 test('R9 TTS falls back to Groq and degrades gracefully on quota exhaustion', { skip: d1Skip }, async () => {
   const token = await sign('uid-a');
   ttsResponder = async (url) => {

@@ -35,7 +35,10 @@ test('R9 UI: mic button records, transcribes through the same chat turn and spea
 
   const submit = main.slice(main.indexOf('async function submitTurn'), main.indexOf('const composer = initComposer'));
   assert.match(submit, /sendChat\(text,\s*currentConversationId\)/);
-  assert.match(submit, /if \(speak\) void voicePlayer\.speak\(responseText, \{ kind: 'reply' \}\)/);
+  assert.match(submit, /if \(speak && canAutoSpeak\(responseText\)\) void voicePlayer\.speak\(responseText, \{ kind: 'reply' \}\)/);
+  assert.match(submit, /if \(speak && canAutoSpeak\(result\.response\)\) void voicePlayer\.speak\(result\.response, \{ kind: 'reply' \}\)/);
+  assert.match(main, /function canAutoSpeak\(text\)/);
+  assert.match(main, /const SENSITIVE_SPEECH_RE/);
 
   // Assistant messages get a tap-to-play speaker control wired to onSpeak.
   assert.match(chat, /createChat\(\{ log, emptyState, onSpeak \}\)/);
@@ -92,7 +95,7 @@ test('R9 UI: browser code keeps secrets out and only calls the Worker API', () =
 test('R9 service worker: voice modules are precached and the cache version is bumped', () => {
   assert.match(sw, /'js\/voice\/player\.js'/);
   assert.match(sw, /'js\/voice\/recorder\.js'/);
-  assert.match(sw, /const CACHE_VERSION = 'v13'/);
-  assert.doesNotMatch(sw, /CACHE_VERSION = 'v11'/);
+  assert.match(sw, /const CACHE_VERSION = 'v14'/);
   assert.doesNotMatch(sw, /CACHE_VERSION = 'v12'/);
+  assert.doesNotMatch(sw, /CACHE_VERSION = 'v13'/);
 });

@@ -200,6 +200,15 @@ async function handleTts(user, request, env) {
   }
   const service = createTtsService(env, { repository });
   const result = await service.synthesize(user.uid, parsed.input);
+  if (result?.fallback === 'browser') {
+    return json({
+      error: typeof result.error === 'string' ? result.error : 'tts_unavailable',
+      message: typeof result.message === 'string'
+        ? result.message
+        : 'Use the browser voice instead.',
+      fallback: 'browser',
+    }, 422);
+  }
   return new Response(result.audio, {
     status: 200,
     headers: {

@@ -14,6 +14,7 @@
 
 import { VoiceError, MAX_CACHED_AUDIO_BYTES } from './errors.js';
 import { createVoiceRepository } from './repository.js';
+import { classifySensitivity, detectSecret } from '../memory/policy.js';
 
 export const MAX_TTS_TEXT_CHARS = 2000;
 export const GEMINI_TTS_MODELS = Object.freeze([
@@ -412,6 +413,18 @@ export function createTtsService(env, {
 
   async function synthesize(userId, input) {
     const { text } = validateSynthesizeInput(userId, input);
+    const classification = classifySensitivity([text]);
+    const sensitive = Boolean(detectSecret([text]))
+      || classification.level === 'sensitive'
+      || classification.level === 'restricted';
+    if (sensitive) {
+      return {
+        ok: false,
+        error: 'sensitive_text',
+        message: 'Speech is disabled for sensitive content. Use the browser voice instead.',
+        fallback: 'browser',
+      };
+    }
     if (providers.length === 0) {
       throw new VoiceError('tts_unavailable', 'Speech is not configured. Use the browser voice instead.', {
         status: 503,

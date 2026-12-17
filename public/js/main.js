@@ -273,6 +273,13 @@ function resetConversationView() {
   conversationsUI.clear();
 }
 
+const SENSITIVE_SPEECH_RE = /(?:\b(?:diagnos\w*|medicat\w*|prescri\w*|surgery|chronic|diabet\w*|cancer|allerg\w*|blood pressure|pregnan\w*|disabilit\w*|illness|disease|symptom\w*|depress\w*|anxiety|panic attacks?|suicid\w*|self[- ]harm|therap(?:y|ist)|psychiatr\w*|bipolar|ptsd|eating disorder|salary|income|debt|loan|mortgage|credit score|bank account|net worth|savings|taxes|lawsuit|lawyer|attorney|custody|criminal|arrest\w*|convict\w*|immigration|asylum|religio\w*|muslim|christian|jewish|atheis\w*|hindu|buddhis\w*|church|mosque|synagogue|islam|religion|political party|voted? for|election|democrat|republican|socialis\w*|communis\w*|politi\w*|ethnic\w*|racial|home address|my address|street address)\b|(?:password|passcode|passwd|pwd|api[ _-]?key|secret[ _-]?key|client[ _-]?secret|access[ _-]?token|refresh[ _-]?token|auth[ _-]?token)\s*(?:is|are|=|:|est|sont)|(?:sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35}|gsk_[A-Za-z0-9]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|ya29\.[0-9A-Za-z_-]{20,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}|Bearer\s+[A-Za-z0-9._~+/=-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)|(?:mot de passe|mdp)\s*(?:is|=|:|est)|(?:كلمة\s*(?:المرور|السر)|رمز\s*(?:المرور|الدخول)|مفتاح\s*(?:الواجهة|API))\s*(?:هي|هو|:|=))/i;
+
+function canAutoSpeak(text) {
+  const value = typeof text === 'string' ? text.trim() : '';
+  return value.length > 0 && !SENSITIVE_SPEECH_RE.test(value);
+}
+
 async function submitTurn(text, { speak = false } = {}) {
   // Disable composer while the request is in flight.
   composer.setLoading(true);
@@ -292,12 +299,12 @@ async function submitTurn(text, { speak = false } = {}) {
       // Clarification is a valid assistant response even though Agent Core
       // marks it as not-completed (ok=false). Do not replace it with an error.
       chat.addAssistantMessage(result.response);
-      if (speak) void voicePlayer.speak(result.response, { kind: 'reply' });
+      if (speak && canAutoSpeak(result.response)) void voicePlayer.speak(result.response, { kind: 'reply' });
     } else if (result.ok) {
       // Display the Agent Core response.
       const responseText = result.response || '(no response)';
       chat.addAssistantMessage(responseText, result.model);
-      if (speak) void voicePlayer.speak(responseText, { kind: 'reply' });
+      if (speak && canAutoSpeak(responseText)) void voicePlayer.speak(responseText, { kind: 'reply' });
 
       // Show a user-friendly note when no eligible free model is available.
       if (result.status === 'unavailable') {

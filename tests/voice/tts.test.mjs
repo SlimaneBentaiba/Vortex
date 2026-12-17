@@ -386,6 +386,31 @@ test('R10 Gemini TTS sends verbatim text, style in speechMetadata, default voice
   );
 });
 
+test('R11 Decision 10: sensitive, restricted and secret text uses browser fallback without external fetch', async () => {
+  const fetchImpl = fakeFetch(() => assert.fail('must not fetch for sensitive text'));
+  const repo = memoryRepo();
+  const service = createTtsService({ ...ENV_BOTH, GEMINI_API_KEY: 'gemini-secret-key' }, {
+    fetchImpl, repository: repo,
+  });
+  const secretText = `My API key is ${'sk-'}${'a'.repeat(26)}`;
+  for (const text of [
+    'My medical diagnosis and medication.',
+    'I feel suicidal and depressed.',
+    secretText,
+  ]) {
+    const result = await service.synthesize('uid-a', { text });
+    assert.equal(result.ok, false);
+    assert.equal(result.error, 'sensitive_text');
+    assert.equal(result.fallback, 'browser');
+    assert.equal('audio' in result, false);
+    assert.equal(JSON.stringify(result).includes(text), false);
+    assert.equal(JSON.stringify(result).includes('sk-'), false);
+  }
+  assert.equal(fetchImpl.calls.length, 0, 'no external provider may be called');
+  assert.equal(repo.calls.gets.length, 0, 'sensitive text must not read the cache');
+  assert.equal(repo.calls.puts.length, 0, 'sensitive text must not write the cache');
+});
+
 test('R10 Gemini TTS falls back from flash-lite to flash model and hides the API key', async () => {
   const fetchImpl = fakeFetch((url) => {
     if (String(url).includes('gemini-3.8-flash-lite-tts')) {
