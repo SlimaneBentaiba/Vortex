@@ -136,6 +136,7 @@ async function errorResult(response) {
     error: typeof body?.error === 'string' ? body.error : statusError(response.status),
   };
   if (typeof body?.message === 'string') result.message = body.message;
+  if (typeof body?.fallback === 'string') result.fallback = body.fallback;
   if (response.status === 429) result.retryAfter = parseRetryAfter(response);
   return result;
 }
@@ -590,4 +591,107 @@ export async function createDriveFile(input) {
 /** Find files the app can see under drive.file, optionally by name. */
 export async function findDriveFiles(query = '', limit) {
   return plannerRequest(`/api/drive/files${plannerQuery({ q: query, limit })}`);
+}
+
+// ---- Voice (R9) ----
+
+/** Voice provider availability and limits for the signed-in user. */
+export async function getVoiceStatus() {
+  return plannerRequest('/api/voice/status');
+}
+
+/** Get the server-built briefing or review text for tap-to-listen playback. */
+export async function getVoiceBriefing(kind = 'briefing') {
+  return plannerRequest(`/api/voice/briefing${plannerQuery({ kind })}`);
+}
+
+function voiceFileName(blob) {
+  const type = String(blob?.type || '').split(';')[0].trim().toLowerCase();
+  const map = {
+    'audio/webm': 'voice.webm',
+    'audio/ogg': 'voice.ogg',
+    'audio/mp4': 'voice.m4a',
+    'audio/x-m4a': 'voice.m4a',
+    'audio/mpeg': 'voice.mp3',
+    'audio/mp3': 'voice.mp3',
+    'audio/wav': 'voice.wav',
+    'audio/x-wav': 'voice.wav',
+  };
+  return map[type] || 'voice.webm';
+}
+
+/**
+ * Synthesize speech through the Worker TTS interface.
+ * On any failure the result carries `fallback: 'browser'` so the UI can use
+ * speechSynthesis when quota is exhausted or providers are unavailable.
+ * @returns {Promise<{ok: boolean, audio?: Blob, mimeType?: string, provider?: string | null, cached?: boolean, error?: string, message?: string, fallback?: string}>}
+ */
+export async function synthesizeSpeech(text, { kind } = {}) {
+  if (!config.apiBaseUrl) return { ok: false, error: 'unconfigured', fallback: 'browser' };
+  try {
+    const payload = typeof text === 'string' ? { text } : { text: '' };
+    if (kind) payload.kind = kind;
+    const response = await apiRequest('/api/voice/tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'audio/mpeg, audio/wav, audio/ogg' },
+      body: JSON.stringify(payload),
+    });
+    if (response.ok) {
+      const blob = await response.blob();
+      if (!blob || blob.size === 0) {
+        return { ok: false, error: 'tts_unavailable', fallback: 'browser' };
+      }
+      return {
+        ok: true,
+        audio: blob,
+        mimeType: response.headers?.get?.('Content-Type') || blob.type || 'audio/mpeg',
+        provider: response.headers?.get?.('X-Voice-Provider') || null,
+        cached: response.headers?.get?.('X-Voice-Cached') === 'true',
+      };
+    }
+    const result = await errorResult(response);
+    return { ...result, fallback: 'browser' };
+  } catch (error) {
+    return { ok: false, error: networkError(error), fallback: 'browser' };
+  }
+}
+
+/**
+ * Upload one audio recording for Groq Whisper transcription through the Worker.
+ * The browser sets the multipart Content-Type with its boundary automatically.
+ * @returns {Promise<{ok: boolean, text?: string, provider?: string, error?: string, message?: string}>}
+ */
+export async function transcribeAudio(audio, { filename, language } = {}) {
+  if (!config.apiBaseUrl) return { ok: false, error: 'unconfigured' };
+  if (!(audio instanceof Blob) && !ArrayBuffer.isView(audio)) {
+    return { ok: false, error: 'invalid_input' };
+  }
+  try {
+    const blob = audio instanceof Blob ? audio : new Blob([audio], { type: 'audio/webm' });
+    if (blob.size === 0) return { ok: false, error: 'invalid_input' };
+    const form = new FormData();
+    const name = typeof filename === 'string' && /^[A-Za-z0-9_.-]{1,64}$/.test(filename)
+      ? filename
+      : voiceFileName(blob);
+    form.append('audio', blob, name);
+    if (language) form.append('language', language);
+    const response = await apiRequest('/api/voice/transcribe', {
+      method: 'POST',
+      body: form,
+    });
+    if (response.ok) {
+      const body = await readOptionalJson(response);
+      if (typeof body?.text !== 'string' || !body.text.trim()) {
+        return { ok: false, error: 'no_speech' };
+      }
+      return {
+        ok: true,
+        text: body.text,
+        provider: typeof body.provider === 'string' ? body.provider : 'groq',
+      };
+    }
+    return errorResult(response);
+  } catch (error) {
+    return { ok: false, error: networkError(error) };
+  }
 }
