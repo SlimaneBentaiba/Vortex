@@ -132,6 +132,7 @@ const jsonBody = (body, status = 200) => new Response(JSON.stringify(body), {
 test('R9 voice routes require authentication', { skip: d1Skip }, async () => {
   for (const [path, method] of [
     ['/api/voice/status', 'GET'],
+    ['/api/voice/briefing', 'GET'],
     ['/api/voice/tts', 'POST'],
     ['/api/voice/transcribe', 'POST'],
   ]) {
@@ -171,6 +172,56 @@ test('R9 voice status reports configured providers without secrets', { skip: d1S
   assert.equal(off.tts.primary, null);
   assert.equal(off.stt.provider, null);
   assert.equal(off.browserFallback, true);
+});
+
+test('R9 briefing voice text is user-scoped and never calls a TTS provider', { skip: d1Skip }, async () => {
+  const tokenA = await sign('uid-a');
+  const tokenB = await sign('uid-b');
+
+  const plain = await call(tokenA, { path: '/api/voice/briefing' });
+  assert.equal(plain.status, 200);
+  const brief = await plain.json();
+  assert.equal(brief.kind, 'briefing');
+  assert.match(brief.title, /^Morning briefing, /);
+  assert.match(brief.text, /^Morning briefing, /);
+  assert.match(brief.text, /Tasks: none open today\./);
+  assert.match(brief.text, /Events: none today\./);
+  assert.match(brief.text, /Habits: none yet\./);
+  assert.match(brief.text, /Inbox: empty\./);
+  assert.ok(brief.text.length <= 2000);
+  assert.equal(providerCalls.length, 0);
+
+  // Settings are user scoped: changing A's briefing sections does not leak to B.
+  const patched = await call(tokenA, {
+    path: '/api/notifications/settings',
+    method: 'PATCH',
+    body: { briefingSections: ['inbox'] },
+  });
+  assert.equal(patched.status, 200);
+  const onlyInbox = await (await call(tokenA, { path: '/api/voice/briefing' })).json();
+  assert.match(onlyInbox.text, /Inbox: empty\./);
+  assert.doesNotMatch(onlyInbox.text, /Tasks:/);
+  const other = await (await call(tokenB, { path: '/api/voice/briefing' })).json();
+  assert.match(other.text, /Tasks: none open today\./);
+
+  for (const [kind, title] of [
+    ['weekly_review', 'Weekly review'],
+    ['monthly_review', 'Monthly review'],
+    ['yearly_review', 'Yearly review'],
+  ]) {
+    const res = await call(tokenA, { path: `/api/voice/briefing?kind=${kind}` });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.kind, kind);
+    assert.equal(body.title, title);
+    assert.match(body.text, new RegExp(`^${title}\\. ${title}:`));
+    assert.ok(body.text.length <= 2000);
+  }
+
+  const bad = await call(tokenA, { path: '/api/voice/briefing?kind=clone' });
+  assert.equal(bad.status, 400);
+  assert.equal((await bad.json()).error, 'invalid_input');
+  assert.equal(providerCalls.length, 0);
 });
 
 test('R9 TTS synthesizes, caches per user and never stores plaintext text', { skip: d1Skip }, async () => {

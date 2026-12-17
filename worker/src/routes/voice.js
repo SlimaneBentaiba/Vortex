@@ -9,16 +9,23 @@ import { requireAuth } from '../lib/auth.js';
 import { json, readJsonBody } from '../lib/http.js';
 import { VoiceError } from '../voice/errors.js';
 import { createVoiceRepository } from '../voice/repository.js';
-import { createTtsService, getTtsStatus } from '../voice/tts.js';
+import { createTtsService, getTtsStatus, MAX_TTS_TEXT_CHARS } from '../voice/tts.js';
 import {
   createTranscriptionService,
   getSttStatus,
   MAX_TRANSCRIBE_BYTES,
 } from '../voice/transcribe.js';
+import { createNotificationsRepository } from '../notifications/repository.js';
+import { createPlannerRepository } from '../planner/repository.js';
+import { buildBriefing } from '../notifications/briefing.js';
+import { buildReview } from '../notifications/reviews.js';
+import { fetchWeather } from '../notifications/weather.js';
+import { localDateOf, localDayRange, expandRecurrence } from '../planner/rules.js';
 
 const MAX_TTS_BODY_BYTES = 16 * 1024;
 const MAX_TRANSCRIBE_REQUEST_BYTES = MAX_TRANSCRIBE_BYTES + 64 * 1024;
 const TTS_FIELDS = new Set(['text', 'kind']);
+const BRIEFING_KINDS = new Set(['briefing', 'weekly_review', 'monthly_review', 'yearly_review']);
 
 function badRequest(message, status = 400) {
   return json({ error: 'invalid_input', message }, status);
@@ -103,6 +110,86 @@ async function handleStatus(user, request, env) {
   });
 }
 
+async function loadHabitsFor(planner, userId, localDate) {
+  const habits = await planner.listHabits(userId, { status: 'active', limit: 100 });
+  const result = [];
+  for (const habit of habits) {
+    const entries = await planner.listHabitEntries(userId, habit.id, {
+      from: localDate,
+      to: localDate,
+      limit: 10,
+    });
+    result.push({ ...habit, targetMet: entries.length >= habit.targetPerPeriod });
+  }
+  return result;
+}
+
+async function handleBriefing(user, request, env) {
+  const url = new URL(request.url);
+  const rawKind = url.searchParams.get('kind');
+  const kind = rawKind === null || rawKind === '' ? 'briefing' : rawKind;
+  if (!BRIEFING_KINDS.has(kind)) {
+    return badRequest('Unknown briefing kind.');
+  }
+
+  const now = new Date().toISOString();
+  const notifications = createNotificationsRepository(env.DB);
+  const planner = createPlannerRepository(env.DB);
+
+  let title;
+  let body;
+  if (kind === 'briefing') {
+    const settings = await notifications.getSettings(user.uid);
+    const localDate = localDateOf(now);
+    const range = localDayRange(localDate);
+    const [tasks, inbox, rawEvents] = await Promise.all([
+      planner.listTasks(user.uid, { limit: 100 }),
+      planner.listTasks(user.uid, { inbox: true, limit: 100 }),
+      planner.listEvents(user.uid, { from: range.from, to: range.to, limit: 100 }),
+    ]);
+    const events = rawEvents
+      .flatMap((event) => expandRecurrence(event, range))
+      .filter((event) => event.occurrenceDate === localDate);
+    const habits = await loadHabitsFor(planner, user.uid, localDate);
+    let weather = null;
+    if (Array.isArray(settings.briefingSections) && settings.briefingSections.includes('weather')
+      && Number.isFinite(settings.weatherLat) && Number.isFinite(settings.weatherLon)) {
+      weather = await fetchWeather({
+        latitude: settings.weatherLat,
+        longitude: settings.weatherLon,
+        place: settings.weatherPlace,
+        fetchImpl: globalThis.fetch,
+      });
+    }
+    const briefing = buildBriefing({
+      settings,
+      now,
+      tasks,
+      events,
+      habits,
+      inboxCount: inbox.length,
+      weather,
+    });
+    title = briefing.title;
+    body = briefing.body;
+  } else {
+    const [tasks, goals] = await Promise.all([
+      planner.listTasks(user.uid, { limit: 100 }),
+      planner.listGoals(user.uid, { limit: 100 }),
+    ]);
+    const review = buildReview({ kind, now, tasks, goals });
+    title = review.title;
+    body = review.body;
+  }
+
+  const spoken = `${title}. ${String(body).replace(/\s+/g, ' ').trim()}`.trim();
+  return json({
+    kind,
+    title,
+    text: spoken.slice(0, MAX_TTS_TEXT_CHARS),
+  });
+}
+
 async function handleTts(user, request, env) {
   const parsed = await readJsonObject(request);
   if (parsed.error) return parsed.error;
@@ -173,6 +260,12 @@ export const voiceRoutes = [
     path: '/api/voice/status',
     methods: {
       GET: (request, env) => withAuth(request, env, handleStatus, internalError),
+    },
+  },
+  {
+    path: '/api/voice/briefing',
+    methods: {
+      GET: (request, env) => withAuth(request, env, handleBriefing, internalError),
     },
   },
   {
