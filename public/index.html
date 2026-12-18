@@ -165,6 +165,11 @@
                    placeholder="Capture a line, or write: exam on 20 January">
             <button class="send-button" type="submit">Add</button>
           </form>
+          <div class="planner__hint" id="planner-hint">
+            <span>Type one line with a date and a title, or try an example:</span>
+            <button class="planner__example" type="button" data-example="exam on 20 January">exam on 20 January</button>
+            <button class="planner__example" type="button" data-example="buy milk tomorrow">buy milk tomorrow</button>
+          </div>
 
           <div class="planner__proposal" id="planner-proposal" role="status" hidden></div>
 
@@ -191,28 +196,41 @@
 
         <div class="planner__panel" id="plan-panel-goals">
           <h2 class="planner__heading">Goals</h2>
+
+          <form class="planner__goal-assist" id="goal-assist-form" autocomplete="off">
+            <label class="visually-hidden" for="goal-assist-input">Describe a goal in one sentence</label>
+            <input class="planner__input" id="goal-assist-input" name="goal"
+                   placeholder="Describe a goal, e.g. finish my book this year">
+            <button class="send-button" type="submit">Suggest</button>
+          </form>
+          <p class="planner__hint"><span>Describe a goal in one sentence. VORTEX suggests a goal structure; nothing is saved until you confirm.</span></p>
+          <div class="planner__proposal" id="goal-proposal" role="status" hidden></div>
+
           <ul class="planner__list" id="goals-list"></ul>
 
-          <form class="planner__goal-form" id="goal-form" autocomplete="off">
-            <label class="visually-hidden" for="goal-title">Goal title</label>
-            <input class="planner__input" id="goal-title" name="title" placeholder="Goal title" required>
-            <label class="visually-hidden" for="goal-level">Goal level</label>
-            <select class="planner__input" id="goal-level" name="level">
-              <option value="year">Year</option>
-              <option value="month">Month</option>
-              <option value="week">Week</option>
-              <option value="day">Day</option>
-            </select>
-            <label class="visually-hidden" for="goal-start">Start date</label>
-            <input class="planner__input" id="goal-start" name="periodStart" type="date" required>
-            <label class="visually-hidden" for="goal-end">End date</label>
-            <input class="planner__input" id="goal-end" name="periodEnd" type="date" required>
-            <label class="visually-hidden" for="goal-parent">Parent goal</label>
-            <select class="planner__input" id="goal-parent" name="parentId">
-              <option value="">No parent (year goal)</option>
-            </select>
-            <button class="send-button" type="submit">Add goal</button>
-          </form>
+          <details class="planner__advanced" id="goal-advanced">
+            <summary>Manual goal setup</summary>
+            <form class="planner__goal-form" id="goal-form" autocomplete="off">
+              <label class="visually-hidden" for="goal-title">Goal title</label>
+              <input class="planner__input" id="goal-title" name="title" placeholder="Goal title" required>
+              <label class="visually-hidden" for="goal-level">Goal level</label>
+              <select class="planner__input" id="goal-level" name="level">
+                <option value="year">Year</option>
+                <option value="month">Month</option>
+                <option value="week">Week</option>
+                <option value="day">Day</option>
+              </select>
+              <label class="visually-hidden" for="goal-start">Start date</label>
+              <input class="planner__input" id="goal-start" name="periodStart" type="date" required>
+              <label class="visually-hidden" for="goal-end">End date</label>
+              <input class="planner__input" id="goal-end" name="periodEnd" type="date" required>
+              <label class="visually-hidden" for="goal-parent">Parent goal</label>
+              <select class="planner__input" id="goal-parent" name="parentId">
+                <option value="">No parent (year goal)</option>
+              </select>
+              <button class="send-button" type="submit">Add goal</button>
+            </form>
+          </details>
         </div>
       </section>
     </div>

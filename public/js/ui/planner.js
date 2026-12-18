@@ -192,13 +192,19 @@ export function createPlannerUI({ doc = document, api = {} } = {}) {
       return;
     }
     if (!result.proposal || result.proposal.kind === 'none') {
-      proposalBox.append(el('p', 'planner__note', 'No task or event found in that line.'));
+      proposalBox.append(el(
+        'p',
+        'planner__note',
+        'No task or event found in that line. Add a date and a clear title, for example: "exam on 20 January" or "buy milk tomorrow".',
+      ));
       return;
     }
 
     const { kind, proposal } = result.proposal;
     let text = '';
-    if (kind === 'event') {
+    if (kind === 'goal') {
+      text = `Goal: ${proposal.title} (${proposal.level}, ${proposal.periodStart} to ${proposal.periodEnd}).`;
+    } else if (kind === 'event') {
       text = `Event: ${proposal.title} on ${proposal.date}${proposal.recurrence !== 'none' ? ` (${proposal.recurrence})` : ''}.`;
     } else if (kind === 'task') {
       text = `Task: ${proposal.title} on ${proposal.scheduledDate}.`;
@@ -211,7 +217,15 @@ export function createPlannerUI({ doc = document, api = {} } = {}) {
     proposalBox.append(el('p', 'planner__note', text));
 
     const confirm = actionButton(kind === 'day_plan' ? 'Got it' : 'Confirm', async () => {
-      if (kind === 'event') {
+      if (kind === 'goal') {
+        await createGoal({
+          title: proposal.title,
+          level: proposal.level,
+          periodStart: proposal.periodStart,
+          periodEnd: proposal.periodEnd,
+          parentId: proposal.parentId ?? null,
+        });
+      } else if (kind === 'event') {
         const endDate = addDays(proposal.date, 1);
         await createEvent({
           title: proposal.title,
@@ -228,8 +242,56 @@ export function createPlannerUI({ doc = document, api = {} } = {}) {
       proposalBox.hidden = true;
       refreshDay();
       refreshMonth();
+      refreshGoals();
     });
     proposalBox.append(confirm);
+  }
+
+  // ---- Goal assist (one-line goal proposal) ----
+
+  const goalProposalBox = $('goal-proposal');
+
+  function renderGoalProposal(result) {
+    if (!goalProposalBox) return;
+    clear(goalProposalBox);
+    goalProposalBox.hidden = false;
+    if (!result.ok) {
+      goalProposalBox.append(el('p', 'planner__note', 'Could not build a goal suggestion. Please try again.'));
+      return;
+    }
+    const proposal = result.proposal;
+    if (!proposal || proposal.kind !== 'goal') {
+      goalProposalBox.append(el(
+        'p',
+        'planner__note',
+        'Describe a goal in one sentence, for example: "finish my book this year" or "my goal is to run a marathon".',
+      ));
+      return;
+    }
+    const { title, level, periodStart, periodEnd } = proposal.proposal;
+    goalProposalBox.append(el(
+      'p',
+      'planner__note',
+      `Suggested goal: ${title} (${level}, ${periodStart} to ${periodEnd}).`,
+    ));
+    const actions = el('div', 'planner__proposal-actions');
+    const confirm = actionButton('Confirm', async () => {
+      await createGoal({
+        title,
+        level,
+        periodStart,
+        periodEnd,
+        parentId: proposal.proposal.parentId ?? null,
+      });
+      goalProposalBox.hidden = true;
+      refreshGoals();
+    });
+    const cancel = actionButton('Cancel', async () => {
+      goalProposalBox.hidden = true;
+    });
+    actions.append(confirm);
+    actions.append(cancel);
+    goalProposalBox.append(actions);
   }
 
   // ---- Month ----
@@ -329,6 +391,28 @@ export function createPlannerUI({ doc = document, api = {} } = {}) {
   }
   $('month-prev')?.addEventListener('click', () => { state.month = addMonths(state.month, -1); refreshMonth(); });
   $('month-next')?.addEventListener('click', () => { state.month = addMonths(state.month, 1); refreshMonth(); });
+
+  for (const example of doc.querySelectorAll('.planner__example')) {
+    example.addEventListener('click', () => {
+      if (!input) return;
+      input.value = example.getAttribute('data-example') || example.textContent || '';
+      input.focus();
+    });
+  }
+
+  const goalAssistForm = $('goal-assist-form');
+  const goalAssistInput = $('goal-assist-input');
+  if (goalAssistForm && goalAssistInput) {
+    goalAssistForm.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const text = goalAssistInput.value.trim();
+      if (!text) return;
+      goalAssistInput.value = '';
+      proposePlan(text, { date: state.today })
+        .then(renderGoalProposal)
+        .catch(() => renderGoalProposal({ ok: false }));
+    });
+  }
 
   const goalForm = $('goal-form');
   if (goalForm) {

@@ -528,6 +528,27 @@
 .planner__input::placeholder { color: var(--ink-soft); }
 select.planner__input option { background: var(--surface-2); }
 
+.planner__hint {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+  margin-top: 0.5rem;
+  color: var(--ink-soft);
+  font-size: 0.8125rem;
+}
+.planner__example {
+  padding-block: 0.2rem;
+  padding-inline: 0.6rem;
+  background: var(--fill);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  color: var(--ink);
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+.planner__example:hover { background: var(--fill-hover); border-color: var(--line-strong); }
+
 .planner__proposal {
   margin-top: 0.75rem;
   padding: 0.75rem 1rem;
@@ -631,7 +652,22 @@ select.planner__input option { background: var(--surface-2); }
 .planner__goal-title { flex: 1; min-width: 0; overflow-wrap: anywhere; unicode-bidi: plaintext; text-align: start; }
 .planner__goal-percent { color: var(--ink-soft); font-variant-numeric: tabular-nums; }
 
-.planner__goal-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.6rem; margin-top: 1.5rem; }
+.planner__goal-assist { display: flex; gap: 0.5rem; align-items: center; margin-bottom: 0.5rem; }
+.planner__goal-assist .send-button { align-self: center; }
+.planner__proposal-actions { display: flex; gap: 0.5rem; margin-top: 0.5rem; }
+.planner__advanced {
+  margin-top: 1.25rem;
+  padding-block: 0.75rem;
+  padding-inline: 1rem;
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-m);
+}
+.planner__advanced > summary { color: var(--ink-soft); font-size: 0.875rem; font-weight: 600; cursor: pointer; }
+.planner__advanced[open] > summary { margin-bottom: 0.75rem; }
+.planner__goal-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.6rem; margin-top: 0.25rem; }
+.planner__goal-form .planner__input { min-width: 0; }
+.planner__goal-form input[type="date"].planner__input { width: 100%; min-width: 0; max-width: 100%; }
 
 /* ---------- Confirm / rename dialogs (Liquid Glass) ---------- */
 .confirm-dialog {

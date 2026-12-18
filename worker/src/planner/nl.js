@@ -163,6 +163,26 @@ export function parsePlannerProposal(text, { today, tasks = [], availableMinutes
     };
   }
 
+  const goal = lower.match(
+    /^(?:goal\s*[:\-]\s*|my\s+goal\s+is\s+(?:to\s+)?|my\s+goal\s*[:\-]\s*|goal\s+to\s+|i\s+want\s+to\s+|هدفي\s+(?:هو\s+)?|هدف\s*[:\-]\s*)(.+)$/i,
+  );
+  if (goal) {
+    const goalTitle = titleFrom(stripDatePhrase(goal[1]));
+    if (!goalTitle) return { kind: 'none', requiresConfirmation: false, proposal: null };
+    const year = Number(today.slice(0, 4));
+    return {
+      kind: 'goal',
+      requiresConfirmation: true,
+      proposal: {
+        title: goalTitle.slice(0, 200),
+        level: 'year',
+        periodStart: `${year}-01-01`,
+        periodEnd: `${year}-12-31`,
+        parentId: null,
+      },
+    };
+  }
+
   const date = parseNaturalDate(input, today);
   if (!date) {
     return { kind: 'none', requiresConfirmation: false, proposal: null };
