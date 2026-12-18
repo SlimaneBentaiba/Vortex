@@ -6,7 +6,7 @@
 //
 // When you change any file listed below, bump CACHE_VERSION so clients refresh.
 
-const CACHE_VERSION = 'v16';
+const CACHE_VERSION = 'v17';
 const CACHE = `vortex-shell-${CACHE_VERSION}`;
 
 const SHELL = [
