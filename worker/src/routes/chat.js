@@ -15,6 +15,7 @@ import { createTaskRepository } from '../ai/task-repository.js';
 import { detectMemoryProposal } from '../ai/memory-proposal.js';
 import { AGENT_STATUS, AGENT_ERROR_CODES } from '../ai/contracts.js';
 import { selectModel, PROVIDER_SECRET_ENV } from '../ai/router.js';
+import { handleTargetChat } from '../target/chat.js';
 
 const MAX_MESSAGE_LENGTH = 4000;
 const CONVERSATION_ID_RE = /^[A-Za-z0-9_.:-]{1,100}$/;
@@ -228,16 +229,38 @@ export async function handleChat(request, env) {
   };
 
   // ---- Run Agent Core ----
+  // Deterministic Target read/propose intents short-circuit the model so the
+  // answer uses real data or a confirmation card and never invents Target state.
   const memoryService = getService(env);
-  let result;
+  let result = null;
+  let targetProposal = null;
   try {
-    result = await runAgent(agentRequest, {
-      memoryService,
-      actor,
-      env,
-    });
+    const targetChat = await handleTargetChat({ env, message: trimmedMessage });
+    if (targetChat && targetChat.handled) {
+      targetProposal = targetChat.targetProposal || null;
+      result = {
+        ok: true,
+        requestId,
+        status: AGENT_STATUS.COMPLETED,
+        response: targetChat.response,
+        errors: [],
+        toolRequests: [],
+        modelResult: null,
+      };
+    }
   } catch {
-    return serverError();
+    result = null;
+  }
+  if (!result) {
+    try {
+      result = await runAgent(agentRequest, {
+        memoryService,
+        actor,
+        env,
+      });
+    } catch {
+      return serverError();
+    }
   }
 
   // ---- Persist the assistant reply ----
@@ -284,6 +307,7 @@ export async function handleChat(request, env) {
     ...(userMessageId ? { userMessageId } : {}),
     ...(assistantMessageId ? { assistantMessageId } : {}),
     ...(memoryProposal ? { memoryProposal } : {}),
+    ...(targetProposal ? { targetProposal } : {}),
     response: result.response || null,
     ...(stableError ? { error: stableError } : {}),
     ...(result.modelResult

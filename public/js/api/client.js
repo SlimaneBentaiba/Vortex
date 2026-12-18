@@ -615,6 +615,41 @@ export async function findDriveFiles(query = '', limit) {
   return plannerRequest(`/api/drive/files${plannerQuery({ q: query, limit })}`);
 }
 
+// ---- Target (R8) ----
+
+/** Target connection status (never contacts Target). */
+export async function getTargetStatus() {
+  return plannerRequest('/api/target/status');
+}
+
+/** Read-only Target profile (journal data is redacted by the Worker). */
+export async function getTargetProfile() {
+  return plannerRequest('/api/target/profile');
+}
+
+/** Read-only preview of one Target todo change; never writes. */
+export async function proposeTargetTodo(input) {
+  return plannerRequest('/api/target/todos/propose', { method: 'POST', body: input ?? {} });
+}
+
+/** Apply a confirmed Target todo change (X-Confirm: true). */
+export async function applyTargetTodo(input) {
+  if (!config.apiBaseUrl) return { ok: false, error: 'unconfigured' };
+  try {
+    const response = await apiRequest('/api/target/todos', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Confirm': 'true' },
+      body: JSON.stringify(input ?? {}),
+    });
+    if (response.ok) {
+      return { ok: true, ...((await readOptionalJson(response)) ?? {}) };
+    }
+    return errorResult(response);
+  } catch (error) {
+    return { ok: false, error: networkError(error) };
+  }
+}
+
 // ---- Voice (R9) ----
 
 /** Voice provider availability and limits for the signed-in user. */

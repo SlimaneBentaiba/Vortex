@@ -45,6 +45,7 @@ import {
   synthesizeSpeech,
   transcribeAudio,
   getVoiceBriefing,
+  applyTargetTodo,
 } from './api/client.js';
 import { createChat } from './ui/chat.js';
 import { createConversationsUI, parseConversationHash, conversationHash } from './ui/conversations.js';
@@ -525,6 +526,19 @@ async function submitTurn(text) {
           },
           { confirmed: true },
         ),
+      });
+    }
+
+    if (result.targetProposal) {
+      chat.addTargetTodoProposal(result.targetProposal, {
+        onConfirm: (proposal) => applyTargetTodo({
+          ...(proposal.operation || {
+            field: proposal.field,
+            key: proposal.key,
+            action: proposal.action,
+          }),
+          ...(proposal.expectedUpdateTime ? { expectedUpdateTime: proposal.expectedUpdateTime } : {}),
+        }),
       });
     }
   } catch {

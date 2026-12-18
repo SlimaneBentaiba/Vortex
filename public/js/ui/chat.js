@@ -178,6 +178,29 @@ function proposalErrorMessage(error) {
   }
 }
 
+function targetProposalError(error) {
+  switch (error) {
+    case 'target_not_configured':
+      return 'Target is not connected yet. Ask the owner to set the Target secrets.';
+    case 'target_auth_failed':
+      return 'Target authentication failed.';
+    case 'target_conflict':
+    case 'conflict':
+      return 'Target changed since this proposal was made. Please ask again.';
+    case 'target_unavailable':
+      return 'Target is unavailable right now. Please try again.';
+    case 'confirmation_required':
+      return 'This change needs explicit confirmation.';
+    case 'unauthorized':
+    case 'reauth_required':
+      return 'Your session has expired. Please sign in again.';
+    case 'invalid_input':
+      return 'That todo could not be saved. Please check the text.';
+    default:
+      return 'Could not update Target. Please try again.';
+  }
+}
+
 /**
  * @param {{ log: HTMLElement, emptyState: HTMLElement, onSpeak?: (text: string) => void, onStop?: () => void }} els
  */
@@ -364,6 +387,95 @@ export function createChat({ log, emptyState, onSpeak, onStop }) {
     },
 
     /**
+     * Confirmation card for one Target todo proposal. Nothing is written
+     * until the person clicks Confirm; Cancel discards the card.
+     */
+    addTargetTodoProposal(proposal, { onConfirm, onCancel } = {}) {
+      removeLoading();
+      const card = document.createElement('div');
+      card.className = 'memory-proposal target-proposal';
+
+      const title = document.createElement('p');
+      title.className = 'memory-proposal__title';
+      title.textContent = 'Add to Target?';
+
+      const text = proposal?.operation?.text
+        || proposal?.preview?.result?.item?.text
+        || proposal?.preview?.result?.text
+        || '';
+      const key = proposal?.operation?.key || proposal?.key || '';
+      const content = document.createElement('p');
+      content.className = 'memory-proposal__content';
+      content.textContent = key ? `Add todo "${text}" for ${key}.` : `Add todo "${text}" to Target.`;
+
+      const actions = document.createElement('div');
+      actions.className = 'memory-proposal__actions';
+
+      const confirmButton = document.createElement('button');
+      confirmButton.type = 'button';
+      confirmButton.className = 'nav__item nav__item--action memory-proposal__confirm target-proposal__confirm';
+      confirmButton.textContent = 'Confirm';
+
+      const cancelButton = document.createElement('button');
+      cancelButton.type = 'button';
+      cancelButton.className = 'nav__item memory-proposal__cancel target-proposal__cancel';
+      cancelButton.textContent = 'Cancel';
+
+      const status = document.createElement('p');
+      status.className = 'notice memory-proposal__status';
+      status.hidden = true;
+      status.setAttribute('role', 'status');
+
+      let busy = false;
+      confirmButton.addEventListener('click', async () => {
+        if (busy) return;
+        busy = true;
+        confirmButton.disabled = true;
+        cancelButton.disabled = true;
+        status.hidden = true;
+        try {
+          const result = typeof onConfirm === 'function' ? await onConfirm(proposal) : null;
+          if (result && result.ok) {
+            card.className = 'memory-proposal target-proposal memory-proposal--saved';
+            confirmButton.remove();
+            cancelButton.remove();
+            status.className = 'notice memory-proposal__status memory-proposal__status--saved';
+            status.hidden = false;
+            status.textContent = 'Added to Target.';
+            return;
+          }
+          busy = false;
+          confirmButton.disabled = false;
+          cancelButton.disabled = false;
+          status.className = 'notice notice--error memory-proposal__status';
+          status.hidden = false;
+          status.textContent = targetProposalError(result && result.error);
+        } catch {
+          busy = false;
+          confirmButton.disabled = false;
+          cancelButton.disabled = false;
+          status.className = 'notice notice--error memory-proposal__status';
+          status.hidden = false;
+          status.textContent = targetProposalError('unreachable');
+        }
+      });
+
+      cancelButton.addEventListener('click', () => {
+        if (busy) return;
+        card.remove();
+        if (typeof onCancel === 'function') onCancel();
+      });
+
+      actions.append(confirmButton);
+      actions.append(cancelButton);
+      card.append(title);
+      card.append(content);
+      card.append(actions);
+      card.append(status);
+      append(card);
+    },
+
+    /**
      * Show the loading state while the reply is in flight: three pulsing dots
      * plus a screen-reader label. The dots are decorative; the label carries
      * the meaning. Motion stops under prefers-reduced-motion (base.css).
@@ -414,7 +526,7 @@ export function createChat({ log, emptyState, onSpeak, onStop }) {
 
     /** Reset to the empty state ("New chat"). */
     clear() {
-      log.querySelectorAll('.message, .notice, .memory-proposal').forEach((n) => n.remove());
+      log.querySelectorAll('.message, .notice, .memory-proposal, .target-proposal').forEach((n) => n.remove());
       activeSpeakButton = null;
       emptyState.hidden = false;
     },
