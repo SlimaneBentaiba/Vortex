@@ -64,15 +64,25 @@ import {
 
 const $ = (id) => document.getElementById(id);
 
+let chat = null;
+let playbackKind = null;
 const voicePlayer = createVoicePlayer({
   synthesize: synthesizeSpeech,
   onStatus: (message) => say(message),
+  onStateChange: (active) => {
+    if (chat && typeof chat.setSpeaking === 'function') chat.setSpeaking(active);
+    updateListenState(active);
+  },
 });
 
-const chat = createChat({
+chat = createChat({
   log: $('chat-log'),
   emptyState: $('empty-state'),
-  onSpeak: (text) => { void voicePlayer.speak(text, { kind: 'reply' }); },
+  onSpeak: (text) => {
+    playbackKind = 'reply';
+    void voicePlayer.speak(text, { kind: 'reply' });
+  },
+  onStop: () => voicePlayer.stop(),
 });
 
 const sidebar = initSidebar({
@@ -273,14 +283,7 @@ function resetConversationView() {
   conversationsUI.clear();
 }
 
-const SENSITIVE_SPEECH_RE = /(?:\b(?:diagnos\w*|medicat\w*|prescri\w*|surgery|chronic|diabet\w*|cancer|allerg\w*|blood pressure|pregnan\w*|disabilit\w*|illness|disease|symptom\w*|depress\w*|anxiety|panic attacks?|suicid\w*|self[- ]harm|therap(?:y|ist)|psychiatr\w*|bipolar|ptsd|eating disorder|salary|income|debt|loan|mortgage|credit score|bank account|net worth|savings|taxes|lawsuit|lawyer|attorney|custody|criminal|arrest\w*|convict\w*|immigration|asylum|religio\w*|muslim|christian|jewish|atheis\w*|hindu|buddhis\w*|church|mosque|synagogue|islam|religion|political party|voted? for|election|democrat|republican|socialis\w*|communis\w*|politi\w*|ethnic\w*|racial|home address|my address|street address)\b|(?:password|passcode|passwd|pwd|api[ _-]?key|secret[ _-]?key|client[ _-]?secret|access[ _-]?token|refresh[ _-]?token|auth[ _-]?token)\s*(?:is|are|=|:|est|sont)|(?:sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35}|gsk_[A-Za-z0-9]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|ya29\.[0-9A-Za-z_-]{20,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}|Bearer\s+[A-Za-z0-9._~+/=-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)|(?:mot de passe|mdp)\s*(?:is|=|:|est)|(?:كلمة\s*(?:المرور|السر)|رمز\s*(?:المرور|الدخول)|مفتاح\s*(?:الواجهة|API))\s*(?:هي|هو|:|=))/i;
-
-function canAutoSpeak(text) {
-  const value = typeof text === 'string' ? text.trim() : '';
-  return value.length > 0 && !SENSITIVE_SPEECH_RE.test(value);
-}
-
-async function submitTurn(text, { speak = false } = {}) {
+async function submitTurn(text) {
   // Disable composer while the request is in flight.
   composer.setLoading(true);
   chat.addUserMessage(text);
@@ -299,12 +302,10 @@ async function submitTurn(text, { speak = false } = {}) {
       // Clarification is a valid assistant response even though Agent Core
       // marks it as not-completed (ok=false). Do not replace it with an error.
       chat.addAssistantMessage(result.response);
-      if (speak && canAutoSpeak(result.response)) void voicePlayer.speak(result.response, { kind: 'reply' });
     } else if (result.ok) {
       // Display the Agent Core response.
       const responseText = result.response || '(no response)';
       chat.addAssistantMessage(responseText, result.model);
-      if (speak && canAutoSpeak(responseText)) void voicePlayer.speak(responseText, { kind: 'reply' });
 
       // Show a user-friendly note when no eligible free model is available.
       if (result.status === 'unavailable') {
@@ -406,18 +407,22 @@ const listenButton = $('listen-button');
 const LISTEN_KINDS = new Set(['briefing', 'weekly_review', 'monthly_review', 'yearly_review']);
 let listenKind = 'briefing';
 
+const micCancel = $('mic-cancel');
+const sttLanguage = $('stt-language');
+
 const voiceRecorder = createVoiceRecorder({
-  transcribe: (blob) => transcribeAudio(blob),
+  transcribe: (blob, opts) => transcribeAudio(blob, opts),
   onTranscript: (text) => {
-    void submitTurn(text, { speak: true });
+    void submitTurn(text);
   },
   onError: (message) => say(message),
   onStateChange: (state) => {
+    if (micCancel) micCancel.hidden = state !== 'recording';
     if (!micButton) return;
     if (state === 'recording') {
       micButton.setAttribute('aria-pressed', 'true');
       micButton.setAttribute('aria-label', 'Stop recording');
-      say('Recording… tap the microphone to stop.');
+      say('Recording… tap the microphone to stop, or Cancel to discard.');
     } else if (state === 'processing') {
       micButton.setAttribute('aria-pressed', 'false');
       micButton.setAttribute('aria-label', 'Transcribing voice input');
@@ -428,6 +433,14 @@ const voiceRecorder = createVoiceRecorder({
     }
   },
 });
+
+if (micCancel) {
+  micCancel.addEventListener('click', () => {
+    if (voiceRecorder.getState() !== 'recording') return;
+    const result = voiceRecorder.cancel();
+    if (result.ok) say('Recording cancelled.');
+  });
+}
 
 if (micButton) {
   if (!voiceRecorder.isSupported()) {
@@ -441,7 +454,8 @@ if (micButton) {
     }
     if (voiceRecorder.getState() === 'processing') return;
     voicePlayer.stop();
-    const result = await voiceRecorder.start();
+    const language = sttLanguage && sttLanguage.value ? sttLanguage.value : undefined;
+    const result = await voiceRecorder.start(language ? { language } : {});
     if (!result.ok && result.error === 'unsupported') {
       micButton.setAttribute('aria-disabled', 'true');
     }
@@ -458,6 +472,18 @@ function showListenButton(kind) {
   );
 }
 
+function updateListenState(active) {
+  if (!listenButton) return;
+  const playing = Boolean(active && playbackKind === 'briefing');
+  listenButton.setAttribute('aria-pressed', String(playing));
+  listenButton.setAttribute(
+    'aria-label',
+    playing
+      ? 'Stop briefing'
+      : (listenKind === 'briefing' ? "Listen to today's briefing" : 'Listen to your review'),
+  );
+}
+
 async function playBriefing(kind = listenKind) {
   const result = await getVoiceBriefing(kind);
   if (!result.ok) {
@@ -467,11 +493,18 @@ async function playBriefing(kind = listenKind) {
     return;
   }
   say(result.title || 'Briefing');
+  playbackKind = 'briefing';
   await voicePlayer.speak(result.text, { kind: 'briefing' });
 }
 
 if (listenButton) {
-  listenButton.addEventListener('click', () => { void playBriefing(); });
+  listenButton.addEventListener('click', () => {
+    if (playbackKind === 'briefing' && voicePlayer.isSpeaking()) {
+      voicePlayer.stop();
+      return;
+    }
+    void playBriefing();
+  });
 }
 
 function listenKindFromHash() {

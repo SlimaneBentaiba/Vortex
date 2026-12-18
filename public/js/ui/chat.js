@@ -36,9 +36,21 @@ function proposalErrorMessage(error) {
 }
 
 /**
- * @param {{ log: HTMLElement, emptyState: HTMLElement, onSpeak?: (text: string) => void }} els
+ * @param {{ log: HTMLElement, emptyState: HTMLElement, onSpeak?: (text: string) => void, onStop?: () => void }} els
  */
-export function createChat({ log, emptyState, onSpeak }) {
+export function createChat({ log, emptyState, onSpeak, onStop }) {
+  let activeSpeakButton = null;
+
+  function resetSpeakButton() {
+    if (!activeSpeakButton) return;
+    const button = activeSpeakButton;
+    activeSpeakButton = null;
+    button.setAttribute('aria-label', 'Listen to this reply');
+    button.setAttribute('aria-pressed', 'false');
+    button.classList.remove('message__speak--active');
+    button.textContent = '\u{1F50A}';
+  }
+
   function scrollToEnd() {
     log.scrollTop = log.scrollHeight;
   }
@@ -83,8 +95,20 @@ export function createChat({ log, emptyState, onSpeak }) {
         speakButton.type = 'button';
         speakButton.className = 'icon-button message__speak';
         speakButton.setAttribute('aria-label', 'Listen to this reply');
+        speakButton.setAttribute('aria-pressed', 'false');
         speakButton.textContent = '🔊';
         speakButton.addEventListener('click', () => {
+          if (activeSpeakButton === speakButton) {
+            if (typeof onStop === 'function') onStop();
+            resetSpeakButton();
+            return;
+          }
+          resetSpeakButton();
+          activeSpeakButton = speakButton;
+          speakButton.setAttribute('aria-label', 'Stop playback');
+          speakButton.setAttribute('aria-pressed', 'true');
+          speakButton.classList.add('message__speak--active');
+          speakButton.textContent = '\u23F9';
           if (typeof onSpeak === 'function') onSpeak(text);
         });
         el.append(speakButton);
@@ -233,9 +257,15 @@ export function createChat({ log, emptyState, onSpeak }) {
       append(el);
     },
 
+    /** Reflect voice player state on the active speaker button. */
+    setSpeaking(active) {
+      if (!active) resetSpeakButton();
+    },
+
     /** Reset to the empty state ("New chat"). */
     clear() {
       log.querySelectorAll('.message, .notice, .memory-proposal').forEach((n) => n.remove());
+      activeSpeakButton = null;
       emptyState.hidden = false;
     },
   };

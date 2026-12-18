@@ -340,6 +340,32 @@
 .composer__input::placeholder { color: var(--ink-soft); opacity: 1; }
 
 .composer__mic { position: relative; }
+.composer__lang {
+  flex: none;
+  align-self: flex-end;
+  height: 2.75rem;
+  padding-inline: 0.5rem;
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  color: var(--ink-soft);
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+.composer__lang option { background: var(--surface-2); color: var(--ink); }
+.composer__cancel {
+  flex: none;
+  align-self: flex-end;
+  min-height: 2.75rem;
+  padding-inline: 0.85rem;
+  background: var(--fill);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  color: var(--ink);
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+.composer__cancel:hover { background: var(--fill-hover); }
 .composer__mic[aria-disabled="true"] { color: #6b6b73; cursor: not-allowed; }
 .composer__mic[aria-pressed="true"] { background: #e5484d; color: #fff; }
 .composer__mic[aria-pressed="true"]::after,

@@ -27,24 +27,21 @@ test('R9 UI: mic button records, transcribes through the same chat turn and spea
 
   assert.match(main, /import \{ createVoiceRecorder \} from '\.\/voice\/recorder\.js'/);
   assert.match(main, /import \{ createVoicePlayer \} from '\.\/voice\/player\.js'/);
-  assert.match(main, /transcribe: \(blob\) => transcribeAudio\(blob\)/);
-  assert.match(main, /onTranscript: \(text\) => \{[\s\S]{0,120}submitTurn\(text, \{ speak: true \}\)/);
+  assert.match(main, /transcribe: \(blob, opts\) => transcribeAudio\(blob, opts\)/);
+  assert.match(main, /onTranscript: \(text\) => \{[\s\S]{0,80}submitTurn\(text\)/);
   assert.match(main, /result\.status === 'clarification_needed' && result\.response/);
   assert.match(main, /chat\.addAssistantMessage\(result\.response\)/);
   assert.doesNotMatch(main, /initMicPlaceholder/, 'the placeholder must not intercept the mic button');
 
   const submit = main.slice(main.indexOf('async function submitTurn'), main.indexOf('const composer = initComposer'));
   assert.match(submit, /sendChat\(text,\s*currentConversationId\)/);
-  assert.match(submit, /if \(speak && canAutoSpeak\(responseText\)\) void voicePlayer\.speak\(responseText, \{ kind: 'reply' \}\)/);
-  assert.match(submit, /if \(speak && canAutoSpeak\(result\.response\)\) void voicePlayer\.speak\(result\.response, \{ kind: 'reply' \}\)/);
-  assert.match(main, /function canAutoSpeak\(text\)/);
-  assert.match(main, /const SENSITIVE_SPEECH_RE/);
+  assert.doesNotMatch(submit, /voicePlayer\.speak/, 'assistant replies must not auto-speak');
+  assert.match(main, /onSpeak: \(text\) => \{[\s\S]{0,120}voicePlayer\.speak\(text, \{ kind: 'reply' \}\)/);
 
   // Assistant messages get a tap-to-play speaker control wired to onSpeak.
-  assert.match(chat, /createChat\(\{ log, emptyState, onSpeak \}\)/);
+  assert.match(chat, /export function createChat\(\{ log, emptyState, onSpeak, onStop \}\)/);
   assert.match(chat, /speakButton\.setAttribute\('aria-label', 'Listen to this reply'\)/);
-  assert.match(chat, /speakButton\.addEventListener\('click', \(\) => \{[\s\S]{0,120}onSpeak\(text\)/);
-  assert.match(main, /onSpeak: \(text\) => \{ void voicePlayer\.speak\(text, \{ kind: 'reply' \}\); \}/);
+  assert.match(chat, /if \(typeof onSpeak === 'function'\) onSpeak\(text\)/);
 });
 
 test('R9 UI: voice player is user-tapped and falls back to browser speech on quota errors', () => {
@@ -67,7 +64,7 @@ test('R9 UI: briefing is tap-to-listen only and never auto-plays from hash or se
   assert.match(main, /async function playBriefing\(kind = listenKind\)/);
   assert.match(main, /const result = await getVoiceBriefing\(kind\)/);
   assert.match(main, /await voicePlayer\.speak\(result\.text, \{ kind: 'briefing' \}\)/);
-  assert.match(main, /listenButton\.addEventListener\('click', \(\) => \{ void playBriefing\(\); \}\)/);
+  assert.match(main, /listenButton\.addEventListener\('click', \(\) => \{[\s\S]{0,160}playBriefing\(\)/);
 
   const intent = main.slice(main.indexOf('function listenKindFromHash'), main.indexOf("if ('serviceWorker' in navigator)"));
   assert.doesNotMatch(intent, /playBriefing|voicePlayer\.speak|getVoiceBriefing/, 'loading #listen must only reveal the button');

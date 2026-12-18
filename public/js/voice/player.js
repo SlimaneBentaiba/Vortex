@@ -9,6 +9,7 @@
 export function createVoicePlayer({
   synthesize = null,
   onStatus = null,
+  onStateChange = null,
   speechSynthesis = typeof globalThis !== 'undefined' ? globalThis.speechSynthesis ?? null : null,
   SpeechSynthesisUtterance = typeof globalThis !== 'undefined'
     ? globalThis.SpeechSynthesisUtterance ?? null
@@ -30,6 +31,16 @@ export function createVoicePlayer({
   let currentUrl = null;
   let speaking = false;
   let playbackToken = 0;
+
+  function setSpeaking(next) {
+    if (speaking === next) return;
+    speaking = next;
+    try {
+      if (typeof onStateChange === 'function') onStateChange(speaking);
+    } catch {
+      // UI state callbacks must never break playback.
+    }
+  }
 
   function report(message) {
     try {
@@ -53,13 +64,13 @@ export function createVoicePlayer({
   function stop() {
     playbackToken += 1;
     clearAudio();
-    speaking = false;
+    setSpeaking(false);
     if (speechSynthesis && typeof speechSynthesis.cancel === 'function') {
       try { speechSynthesis.cancel(); } catch { /* ignore */ }
     }
   }
 
-  function browserSpeak(text) {
+  function browserSpeak(text, token = playbackToken) {
     if (!text || !speechSynthesis || typeof speechSynthesis.speak !== 'function'
       || typeof SpeechSynthesisUtterance !== 'function') {
       return false;
@@ -67,8 +78,13 @@ export function createVoicePlayer({
     try {
       if (typeof speechSynthesis.cancel === 'function') speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(text);
+      const done = () => {
+        if (token === playbackToken) setSpeaking(false);
+      };
+      utterance.onend = done;
+      utterance.onerror = done;
       speechSynthesis.speak(utterance);
-      speaking = true;
+      setSpeaking(true);
       return true;
     } catch {
       return false;
@@ -106,14 +122,14 @@ export function createVoicePlayer({
             try { revokeObjectURL?.(url); } catch { /* ignore */ }
             currentUrl = null;
           }
-          speaking = false;
+          setSpeaking(false);
         });
       }
-      speaking = true;
+      setSpeaking(true);
       await audio.play();
     } catch (error) {
       clearAudio();
-      speaking = false;
+      setSpeaking(false);
       throw error;
     }
   }
@@ -124,6 +140,7 @@ export function createVoicePlayer({
 
     stop();
     const token = playbackToken;
+    setSpeaking(true);
     const cachedEntry = cache.get(normalized);
     let entry = cachedEntry ?? null;
     let fromCache = Boolean(cachedEntry);
@@ -146,7 +163,7 @@ export function createVoicePlayer({
         remember(normalized, entry);
       } else {
         const errorCode = typeof result?.error === 'string' ? result.error : 'tts_unavailable';
-        if (browserSpeak(normalized)) {
+        if (browserSpeak(normalized, token)) {
           if (errorCode === 'quota_exhausted' || errorCode === 'rate_limit_exceeded') {
             report('Voice quota is used up. Using the browser voice.');
           } else {
@@ -154,16 +171,18 @@ export function createVoicePlayer({
           }
           return { ok: true, source: 'browser', fallback: true };
         }
+        setSpeaking(false);
         report('Voice is not available right now.');
         return { ok: false, error: errorCode };
       }
     }
 
     if (!entry) {
-      if (browserSpeak(normalized)) {
+      if (browserSpeak(normalized, token)) {
         report('Voice is unavailable. Using the browser voice.');
         return { ok: true, source: 'browser', fallback: true };
       }
+      setSpeaking(false);
       report('Voice is not available right now.');
       return { ok: false, error: 'unconfigured' };
     }
@@ -173,13 +192,15 @@ export function createVoicePlayer({
     } catch (error) {
       if (token !== playbackToken) return { ok: false, error: 'cancelled' };
       if (error?.name === 'NotAllowedError') {
+        setSpeaking(false);
         report('Tap the speaker to play.');
         return { ok: false, error: 'playback_blocked' };
       }
-      if (browserSpeak(normalized)) {
+      if (browserSpeak(normalized, token)) {
         report('Could not play audio. Using the browser voice.');
         return { ok: true, source: 'browser', fallback: true };
       }
+      setSpeaking(false);
       report('Could not play the voice reply.');
       return { ok: false, error: 'playback_failed' };
     }

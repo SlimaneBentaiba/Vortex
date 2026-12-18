@@ -128,6 +128,12 @@
                     placeholder="Ask anything" aria-describedby="composer-hint"></textarea>
 
           <!-- Voice input: enabled when the browser supports microphone recording. -->
+          <label class="visually-hidden" for="stt-language">Voice input language</label>
+          <select class="composer__lang" id="stt-language" aria-label="Voice input language">
+            <option value="">Auto</option>
+            <option value="ar">AR</option>
+            <option value="en">EN</option>
+          </select>
           <button class="icon-button composer__mic" id="mic-button" type="button"
                   aria-label="Voice input" aria-pressed="false">
             <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -135,6 +141,7 @@
               <path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>
             </svg>
           </button>
+          <button class="composer__cancel" id="mic-cancel" type="button" hidden>Cancel</button>
 
           <button class="send-button" id="send-button" type="submit" disabled>Send</button>
         </form>
