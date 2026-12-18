@@ -22,6 +22,16 @@ import {
 
 const DRIVE_WORD_RE = /\b(?:drive|google\s+drive)\b/i;
 const QUOTES_RE = /^["'“”]+|["'“”]+$/g;
+const FOLDER_MIME = 'application/vnd.google-apps.folder';
+
+/** Normalize Arabic letters and drop diacritics for intent matching only. */
+function normalizeArabic(value) {
+  return String(value || '')
+    .replace(/[\u064B-\u0652\u0670\u0640]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه');
+}
 
 class DriveChatError extends Error {
   constructor(code, message) {
@@ -35,7 +45,7 @@ function stripName(value) {
   return String(value || '').trim().replace(QUOTES_RE, '').trim();
 }
 
-/** Extract a create request: "create Drive file Name: content". */
+/** Extract a create request in English or Arabic/Darja. */
 export function parseDriveCreate(message) {
   const text = String(message || '').trim();
   let match = text.match(
@@ -46,6 +56,11 @@ export function parseDriveCreate(message) {
       /^(?:please\s+)?(?:create|make|add)\s+(?:a\s+)?(?:new\s+)?(?:drive\s+)?file\s+(?:named\s+|called\s+)?(.+?)\s+with\s+(?:content|text)\s+([\s\S]+)$/i,
     );
   }
+  if (!match) {
+    match = text.match(
+      /^(?:دير|اعمل|أنشئ|انشئ|سوي|كون|اصنع)\s+(?:لي\s+)?ملف(?:\s+جديد)?\s+(.+?)\s*(?::|فيه|محتواه|محتواها|يحوي)\s*([\s\S]+)$/,
+    );
+  }
   if (!match) return null;
   const name = stripName(match[1]);
   const content = match[2].trim();
@@ -53,7 +68,7 @@ export function parseDriveCreate(message) {
   return { name, content };
 }
 
-/** Extract an edit/update request: "edit Drive file Name: content". */
+/** Extract an edit/update request in English or Arabic/Darja. */
 export function parseDriveUpdate(message) {
   const text = String(message || '').trim();
   let match = text.match(
@@ -64,6 +79,16 @@ export function parseDriveUpdate(message) {
       /^(?:please\s+)?(?:edit|update)\s+(?:the\s+)?(?:drive\s+)?file\s+(.+?)\s+(?:with|to)\s+(?:content|text)\s+([\s\S]+)$/i,
     );
   }
+  if (!match) {
+    match = text.match(
+      /^(?:عدل|عدّل|بدل|بدّل|حدث|حدّث)\s+(?:محتوى\s+|محتوي\s+)?(?:ال)?ملف\s+(.+?)\s*:\s*([\s\S]+)$/,
+    );
+  }
+  if (!match) {
+    match = text.match(
+      /^(?:عدل|عدّل|بدل|بدّل|حدث|حدّث)\s+(?:محتوى\s+|محتوي\s+)?(?:ال)?ملف\s+(.+?)\s+(?:إلى|الى|لـ|ل)\s+([\s\S]+)$/,
+    );
+  }
   if (!match) return null;
   const name = stripName(match[1]);
   const content = match[2].trim();
@@ -71,12 +96,17 @@ export function parseDriveUpdate(message) {
   return { name, content };
 }
 
-/** Extract a rename request: "rename Drive file Old to New". */
+/** Extract a rename request in English or Arabic/Darja. */
 export function parseDriveRename(message) {
   const text = String(message || '').trim();
-  const match = text.match(
+  let match = text.match(
     /^(?:please\s+)?rename\s+(?:the\s+)?(?:drive\s+)?file\s+(.+?)\s+(?:to|as)\s+(.+?)[.?!]*$/i,
   );
+  if (!match) {
+    match = text.match(
+      /^(?:بدل|بدّل|غير|غيّر|سمي|سمّي)\s+(?:لي\s+)?اسم\s+(?:ال)?(?:ملف\s+)?(.+?)\s+(?:إلى|الى|لـ|ل)\s*(.+?)[.?!]*$/,
+    );
+  }
   if (!match) return null;
   const name = stripName(match[1]);
   const newName = stripName(match[2]);
@@ -84,26 +114,20 @@ export function parseDriveRename(message) {
   return { name, newName };
 }
 
-/** Extract a delete/trash request: "delete Drive file Name". */
+/** Extract a Trash request (never permanent delete) in English or Arabic. */
 export function parseDriveTrash(message) {
   const text = String(message || '').trim();
-  const match = text.match(
-    /^(?:please\s+)?(?:delete|trash|move\s+to\s+trash)\s+(?:the\s+)?(?:drive\s+)?file\s+(.+?)[.?!]*$/i,
-  );
-  if (!match) return null;
-  const name = stripName(match[1]);
-  return name ? { name } : null;
-}
-
-/** Extract a read request: "read Drive file Name" or "read Name from Drive". */
-export function parseDriveRead(message) {
-  const text = String(message || '').trim();
   let match = text.match(
-    /^(?:please\s+)?(?:read|open)\s+(?:the\s+)?(?:drive\s+)?file\s+(.+?)(?:\s+(?:from|in)\s+(?:my\s+)?(?:google\s+)?drive)?[.?!]*$/i,
+    /^(?:please\s+)?(?:delete|trash|move\s+to\s+trash)\s+(?:the\s+)?(?:drive\s+)?file\s+(.+?)[.?!]*$/i,
   );
   if (!match) {
     match = text.match(
-      /^(?:please\s+)?(?:read|open)\s+(.+?)\s+(?:from|in)\s+(?:my\s+)?(?:google\s+)?drive[.?!]*$/i,
+      /^(?:احذف|إحذف|احذفي|امسح|حذف|ارمي)\s+(?:لي\s+)?(?:(?:ال)?ملف\s+)?(.+?)[.?!]*$/,
+    );
+  }
+  if (!match) {
+    match = text.match(
+      /^(?:حط|حوط)\s+(.+?)\s+في\s+(?:ال)?سلة[.?!]*$/,
     );
   }
   if (!match) return null;
@@ -111,7 +135,26 @@ export function parseDriveRead(message) {
   return name ? { name } : null;
 }
 
-/** Extract a search query: "search Drive for X" or "find X in Drive". */
+/** Extract a read/open request in English or Arabic. */
+export function parseDriveRead(message) {
+  const text = String(message || '').trim();
+  let match = text.match(
+    /^(?:please\s+)?(?:read|open)\s+(?:the\s+)?(?:drive\s+)?(?:file\s+)?(.+?)(?:\s+(?:from|in|on)\s+(?:my\s+)?(?:google\s+)?drive)?[.?!]*$/i,
+  );
+  if (!match) {
+    match = text.match(
+      /^(?:اقرا|اقرأ|اقرى|قرا|اقري|افتح|فتح|وريني|ورني|اعرض|عرض)\s+(?:لي\s+)?(?:(?:ال)?ملف\s+)?(.+?)(?:\s+(?:من|في|على)\s+(?:ال)?(?:google\s+)?(?:درايف|دريف))?[.?!]*$/,
+    );
+  }
+  if (!match) return null;
+  const name = stripName(match[1]);
+  if (!name) return null;
+  if (/^(?:my\s+|the\s+)?(?:google\s+)?drive$/i.test(name)) return null;
+  if (/^(?:ال)?(?:google\s+)?(?:درايف|دريف)$/.test(name)) return null;
+  return { name };
+}
+
+/** Extract a search/find query in English or Arabic/Darja. */
 export function parseDriveSearch(message) {
   const text = String(message || '').trim();
   let match = text.match(
@@ -119,7 +162,17 @@ export function parseDriveSearch(message) {
   );
   if (!match) {
     match = text.match(
-      /^(?:please\s+)?(?:search|find|look\s+for)\s+(?:for\s+)?(.+?)\s+in\s+(?:my\s+)?(?:google\s+)?drive[.?!]*$/i,
+      /^(?:please\s+)?(?:search|find|look\s+for)\s+(?:for\s+)?(.+?)\s+(?:in|on)\s+(?:my\s+)?(?:google\s+)?drive[.?!]*$/i,
+    );
+  }
+  if (!match) {
+    match = text.match(
+      /^(?:please\s+)?(?:find|search(?:\s+for)?|look\s+for)\s+(.+?)[.?!]*$/i,
+    );
+  }
+  if (!match) {
+    match = text.match(
+      /^(?:دورلي|دور\s+لي|دور|قلبلي|قلب\s+لي|قلب|ابحث|بحث|فتش)\s+(?:على|علي|عن|في)\s+(.+?)(?:\s+(?:في|على|داخل)\s+(?:ال)?(?:google\s+)?(?:درايف|دريف))?[.?!]*$/,
     );
   }
   if (!match) return null;
@@ -127,11 +180,37 @@ export function parseDriveSearch(message) {
   return query ? { query } : null;
 }
 
-/** True when the message asks to list Drive files. */
+/** True when the message asks to list Drive files and/or folders. */
 export function isDriveListRequest(message) {
   const text = String(message || '').trim();
-  if (!DRIVE_WORD_RE.test(text)) return false;
-  return /\b(?:list|show|what(?:'s|\s+are)?)\b/i.test(text) && /\bfiles?\b/i.test(text);
+  if (!text) return false;
+
+  // "open/read <name> from Drive" is a read request, not a listing.
+  if (/^(?:please\s+)?(?:read|open)\b/i.test(text)) {
+    if (/^(?:please\s+)?(?:open|view)\s+(?:my\s+|the\s+)?(?:google\s+)?drive[?.!]*$/i.test(text)) return true;
+    return false;
+  }
+
+  const hasDrive = DRIVE_WORD_RE.test(text);
+  if (hasDrive) {
+    if (/\b(?:what(?:'s|\s+is|\s+are)?|list|show|display|check|view|see|contents?)\b/i.test(text)) return true;
+    if (/\b(?:files?|folders?)\b/i.test(text)) return true;
+  }
+  if (/\b(?:list|show|display)\s+(?:me\s+)?(?:all\s+)?(?:my\s+|the\s+)?(?:files?|folders?)\b/i.test(text)) return true;
+  if (/\blist\b[\s\S]*\b(?:files?|folders?)\b/i.test(text)) return true;
+  if (/\bfiles?\s+and\s+folders?\b/i.test(text)) return true;
+  if (/\bwhat\b[\s\S]*\b(?:files?|folders?)\b/i.test(text)) return true;
+
+  const ar = normalizeArabic(text);
+  const arHasDrive = /(?:درايف|دريف)/.test(ar);
+  if (arHasDrive) {
+    if (/(?:قائمه|لسته|ملفات|مجلدات|وش|واش|شنو|شو|عندي|شوف|اعرض|عرض|كل)/.test(ar)) return true;
+  }
+  if (/(?:قائمه|لسته)/.test(ar) && /(?:ملفات|مجلدات|كل|درايف|دريف)/.test(ar)) return true;
+  if (/(?:اعطيني|عطيني|هاتلي|وريني|ورني|فريني)/.test(ar)
+    && /(?:ملفات|مجلدات|قائمه|لسته)/.test(ar)) return true;
+  if (/ملفات/.test(ar) && /مجلدات/.test(ar)) return true;
+  return false;
 }
 
 function driveErrorMessage(error) {
@@ -219,7 +298,8 @@ function formatFiles(files) {
   if (files.length === 0) return 'No files found in Google Drive.';
   const lines = files.map((file) => {
     const date = typeof file.modifiedTime === 'string' ? ` (${file.modifiedTime.slice(0, 10)})` : '';
-    return `- ${file.name}${date} [id: ${file.id}]`;
+    const kind = file.mimeType === FOLDER_MIME ? ' [folder]' : '';
+    return `- ${file.name}${kind}${date} [id: ${file.id}]`;
   });
   return `Google Drive files:\n${lines.join('\n')}`;
 }
@@ -312,6 +392,18 @@ export async function handleDriveChat({ env, userId, message } = {}) {
     }
   }
 
+  if (isDriveListRequest(text)) {
+    try {
+      // Empty query lists all non-trashed Drive items, files and folders alike.
+      const result = await withAccessToken(env, userId, (accessToken) => findDriveFiles({
+        accessToken, query: '', limit: 20,
+      }));
+      return { handled: true, response: formatFiles(result.files) };
+    } catch (error) {
+      return { handled: true, response: driveErrorMessage(error) };
+    }
+  }
+
   const read = parseDriveRead(text);
   if (read) {
     try {
@@ -341,17 +433,6 @@ export async function handleDriveChat({ env, userId, message } = {}) {
           ? `No files found in Google Drive for "${search.query}".`
           : `Google Drive files matching "${search.query}":\n${formatFiles(files).split('\n').slice(1).join('\n')}`,
       };
-    } catch (error) {
-      return { handled: true, response: driveErrorMessage(error) };
-    }
-  }
-
-  if (isDriveListRequest(text)) {
-    try {
-      const result = await withAccessToken(env, userId, (accessToken) => findDriveFiles({
-        accessToken, query: '', limit: 20,
-      }));
-      return { handled: true, response: formatFiles(result.files) };
     } catch (error) {
       return { handled: true, response: driveErrorMessage(error) };
     }

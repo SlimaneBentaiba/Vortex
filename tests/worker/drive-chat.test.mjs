@@ -8,6 +8,15 @@ import { resetRateLimits } from '../../worker/src/lib/rate-limit.js';
 import { resetChatRateLimits } from '../../worker/src/lib/chat-rate-limit.js';
 import { createDriveRepository } from '../../worker/src/drive/repository.js';
 import { encryptRefreshToken, DRIVE_SCOPE } from '../../worker/src/drive/crypto.js';
+import {
+  isDriveListRequest,
+  parseDriveCreate,
+  parseDriveRead,
+  parseDriveRename,
+  parseDriveSearch,
+  parseDriveTrash,
+  parseDriveUpdate,
+} from '../../worker/src/drive/chat.js';
 import { startLocalD1, d1Available } from '../d1/d1-env.mjs';
 
 const PROJECT = 'test-project';
@@ -50,6 +59,7 @@ beforeEach(async () => {
   drive.files = [
     { id: 'file-1', name: 'Exam plan.txt', mimeType: 'text/plain', content: 'Chapter 1 and Chapter 2', modifiedTime: '2026-12-15T10:00:00.000Z' },
     { id: 'file-2', name: 'Shopping list.txt', mimeType: 'text/plain', content: 'Milk', modifiedTime: '2026-12-14T10:00:00.000Z' },
+    { id: 'folder-1', name: 'Projects', mimeType: 'application/vnd.google-apps.folder', modifiedTime: '2026-12-13T10:00:00.000Z' },
   ];
   drive.calls = [];
   drive.writes = [];
@@ -172,6 +182,52 @@ test('drive chat: list and search run automatically and return real files', { sk
   assert.match(searched.response, /Exam plan\.txt/);
   assert.doesNotMatch(searched.response, /Shopping list\.txt/);
   assert.equal(drive.writes.length, 0, 'read/search never writes');
+});
+
+test('drive chat: natural English and Arabic/Darja list requests run automatically without proposals', { skip: d1Skip }, async () => {
+  const token = await sign();
+  await seedConnection('uid-owner');
+
+  for (const message of [
+    "what's on my google drive?",
+    'List all files and folders',
+    'اعطيني قائمة بكل الملفات',
+    'وش عندي في درايف',
+    'وريني ملفات درايف',
+  ]) {
+    const res = await (await chatCall(token, message)).json();
+    assert.equal(res.status, 'completed', message);
+    assert.match(res.response, /Exam plan\.txt/, message);
+    assert.match(res.response, /Shopping list\.txt/, message);
+    assert.match(res.response, /Projects/, `${message} includes folders`);
+    assert.equal(res.driveProposal, undefined, `${message} returns no proposal`);
+  }
+  assert.equal(drive.writes.length, 0, 'list never writes');
+});
+
+test('drive chat intents: natural English and Arabic/Darja parsing', () => {
+  assert.equal(isDriveListRequest("what's on my google drive?"), true);
+  assert.equal(isDriveListRequest('list all files and folders'), true);
+  assert.equal(isDriveListRequest('show my drive'), true);
+  assert.equal(isDriveListRequest('check my drive'), true);
+  assert.equal(isDriveListRequest('اعطيني قائمة بكل الملفات'), true);
+  assert.equal(isDriveListRequest('وش عندي في درايف'), true);
+  assert.equal(isDriveListRequest('وريني ملفات درايف'), true);
+  assert.equal(isDriveListRequest('open Exam plan.txt from Drive'), false);
+  assert.equal(isDriveListRequest('اقرا ملف Exam plan.txt في درايف'), false);
+
+  assert.deepEqual(parseDriveRead('open Exam plan.txt'), { name: 'Exam plan.txt' });
+  assert.deepEqual(parseDriveRead('اقرا ملف Exam plan.txt'), { name: 'Exam plan.txt' });
+  assert.equal(parseDriveRead('open my drive'), null);
+  assert.deepEqual(parseDriveSearch('find Exam'), { query: 'Exam' });
+  assert.deepEqual(parseDriveSearch('Search Drive for Exam'), { query: 'Exam' });
+  assert.deepEqual(parseDriveCreate('دير ملف جديد note.txt: hello'), { name: 'note.txt', content: 'hello' });
+  assert.deepEqual(parseDriveUpdate('عدل ملف Exam plan.txt: New body'), { name: 'Exam plan.txt', content: 'New body' });
+  assert.deepEqual(parseDriveRename('بدل اسم Exam plan.txt إلى Final plan.txt'), {
+    name: 'Exam plan.txt', newName: 'Final plan.txt',
+  });
+  assert.deepEqual(parseDriveTrash('احذف ملف Shopping list.txt'), { name: 'Shopping list.txt' });
+  assert.equal(parseDriveTrash('احذف'), null);
 });
 
 test('drive chat: read returns file content and never writes', { skip: d1Skip }, async () => {
