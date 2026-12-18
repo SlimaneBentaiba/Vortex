@@ -258,6 +258,28 @@ export async function createConversation(title = '') {
 }
 
 /**
+ * Rename a conversation owned by the signed-in user (PATCH /api/conversations/:id).
+ * @returns {Promise<{ok: boolean, conversation?: object, error?: string}>}
+ */
+export async function renameConversation(conversationId, title) {
+  if (!config.apiBaseUrl) return { ok: false, error: 'unconfigured' };
+  try {
+    const response = await apiRequest(`/api/conversations/${encodeURIComponent(conversationId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title }),
+    });
+    if (response.ok) {
+      const body = await response.json();
+      return { ok: true, conversation: body?.conversation ?? null };
+    }
+    return errorResult(response);
+  } catch (error) {
+    return { ok: false, error: networkError(error) };
+  }
+}
+
+/**
  * Delete a conversation and its messages (DELETE /api/conversations/:id).
  * @returns {Promise<{ok: boolean, error?: string}>}
  */

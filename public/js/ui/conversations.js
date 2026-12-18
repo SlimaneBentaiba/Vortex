@@ -27,12 +27,14 @@ export function conversationHash(id) {
  * @param {Document} [params.doc] - Document used to create elements.
  * @param {(id: string) => void} [params.onOpen]
  * @param {(id: string, title: string) => void} [params.onDelete]
+ * @param {(id: string, title: string) => void} [params.onRename]
  */
 export function createConversationsUI({
   mount,
   doc = document,
   onOpen = () => {},
   onDelete = () => {},
+  onRename = () => {},
 } = {}) {
   if (!mount) {
     return { setConversations() {}, clear() {} };
@@ -81,6 +83,13 @@ export function createConversationsUI({
       if (conversation.id === activeId) open.setAttribute('aria-current', 'true');
       open.addEventListener('click', () => onOpen(conversation.id));
 
+      const rename = doc.createElement('button');
+      rename.type = 'button';
+      rename.className = 'icon-button saved-chat__rename';
+      rename.textContent = '\u270e';
+      rename.setAttribute('aria-label', `Rename ${conversation.title || 'chat'}`);
+      rename.addEventListener('click', () => onRename(conversation.id, conversation.title || ''));
+
       const remove = doc.createElement('button');
       remove.type = 'button';
       remove.className = 'icon-button saved-chat__delete';
@@ -89,6 +98,7 @@ export function createConversationsUI({
       remove.addEventListener('click', () => onDelete(conversation.id, conversation.title || ''));
 
       item.append(open);
+      item.append(rename);
       item.append(remove);
       list.append(item);
     }

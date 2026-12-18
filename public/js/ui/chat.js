@@ -17,6 +17,149 @@ export function textDirection(text) {
   return 'ltr';
 }
 
+const MARKDOWN_RE = /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`|^#{1,6}\s|^```|^\s*[-+*]\s|^\s*\d+[.)]\s)/m;
+
+/**
+ * Parse basic Markdown into block tokens. This never produces HTML: the DOM
+ * renderer below inserts every piece of text with textContent, so untrusted
+ * model output cannot inject markup.
+ * @param {string} text
+ * @returns {object[]}
+ */
+export function parseMarkdown(text) {
+  const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n');
+  const blocks = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (/^```/.test(line.trim())) {
+      const codeLines = [];
+      i += 1;
+      while (i < lines.length && !/^```/.test(lines[i].trim())) {
+        codeLines.push(lines[i]);
+        i += 1;
+      }
+      if (i < lines.length) i += 1;
+      blocks.push({ type: 'code', text: codeLines.join('\n') });
+      continue;
+    }
+    if (line.trim() === '') {
+      i += 1;
+      continue;
+    }
+    const heading = /^(#{1,6})\s+(.*)$/.exec(line);
+    if (heading) {
+      blocks.push({ type: 'heading', level: heading[1].length, text: heading[2].trim() });
+      i += 1;
+      continue;
+    }
+    if (/^\s*[-+*]\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length && /^\s*[-+*]\s+/.test(lines[i])) {
+        items.push(lines[i].replace(/^\s*[-+*]\s+/, '').trim());
+        i += 1;
+      }
+      blocks.push({ type: 'list', ordered: false, items });
+      continue;
+    }
+    if (/^\s*\d+[.)]\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
+        items.push(lines[i].replace(/^\s*\d+[.)]\s+/, '').trim());
+        i += 1;
+      }
+      blocks.push({ type: 'list', ordered: true, items });
+      continue;
+    }
+    const para = [];
+    while (
+      i < lines.length
+      && lines[i].trim() !== ''
+      && !/^```/.test(lines[i].trim())
+      && !/^#{1,6}\s/.test(lines[i])
+      && !/^\s*[-+*]\s+/.test(lines[i])
+      && !/^\s*\d+[.)]\s+/.test(lines[i])
+    ) {
+      para.push(lines[i]);
+      i += 1;
+    }
+    blocks.push({ type: 'paragraph', lines: para });
+  }
+  return blocks;
+}
+
+function makeTextNode(doc, value) {
+  if (doc && typeof doc.createTextNode === 'function') return doc.createTextNode(value);
+  const span = doc.createElement('span');
+  span.textContent = value;
+  return span;
+}
+
+function appendInline(doc, parent, text) {
+  const pattern = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*)/g;
+  let last = 0;
+  let match;
+  while ((match = pattern.exec(text)) !== null) {
+    if (match.index > last) parent.append(makeTextNode(doc, text.slice(last, match.index)));
+    const token = match[0];
+    if (token.startsWith('`')) {
+      const code = doc.createElement('code');
+      code.className = 'message__inline-code';
+      code.textContent = token.slice(1, -1);
+      parent.append(code);
+    } else if (token.startsWith('**')) {
+      const strong = doc.createElement('strong');
+      appendInline(doc, strong, token.slice(2, -2));
+      parent.append(strong);
+    } else {
+      const em = doc.createElement('em');
+      appendInline(doc, em, token.slice(1, -1));
+      parent.append(em);
+    }
+    last = match.index + token.length;
+  }
+  if (last < text.length) parent.append(makeTextNode(doc, text.slice(last)));
+}
+
+/** Render basic Markdown with DOM nodes only (no innerHTML, zero XSS risk). */
+export function renderMarkdown(doc, text) {
+  const body = doc.createElement('div');
+  body.className = 'message__body';
+  for (const block of parseMarkdown(text)) {
+    if (block.type === 'code') {
+      const pre = doc.createElement('pre');
+      pre.className = 'message__codeblock';
+      const code = doc.createElement('code');
+      code.textContent = block.text;
+      pre.append(code);
+      body.append(pre);
+    } else if (block.type === 'heading') {
+      const heading = doc.createElement(block.level <= 1 ? 'h2' : 'h3');
+      heading.className = `message__heading message__heading--${block.level}`;
+      appendInline(doc, heading, block.text);
+      body.append(heading);
+    } else if (block.type === 'list') {
+      const list = doc.createElement(block.ordered ? 'ol' : 'ul');
+      list.className = `message__list ${block.ordered ? 'message__list--ordered' : 'message__list--bullet'}`;
+      for (const item of block.items) {
+        const li = doc.createElement('li');
+        appendInline(doc, li, item);
+        list.append(li);
+      }
+      body.append(list);
+    } else {
+      const p = doc.createElement('p');
+      p.className = 'message__paragraph';
+      block.lines.forEach((line, index) => {
+        if (index > 0) p.append(doc.createElement('br'));
+        appendInline(doc, p, line);
+      });
+      body.append(p);
+    }
+  }
+  return body;
+}
+
 function proposalErrorMessage(error) {
   switch (error) {
     case 'secret_detected':
@@ -80,10 +223,17 @@ export function createChat({ log, emptyState, onSpeak, onStop }) {
     /** Add the assistant's response. */
     addAssistantMessage(text, modelInfo) {
       removeLoading();
+      const doc = log.ownerDocument || (typeof document !== 'undefined' ? document : null);
       const el = document.createElement('div');
       el.className = 'message message--assistant';
       el.dir = textDirection(text);
-      el.textContent = text;
+      const raw = String(text ?? '');
+      if (doc && MARKDOWN_RE.test(raw)) {
+        el.append(renderMarkdown(doc, raw));
+      } else {
+        el.className = 'message message--assistant message--plain';
+        el.textContent = raw;
+      }
       if (modelInfo && (modelInfo.provider || modelInfo.model)) {
         const meta = document.createElement('div');
         meta.className = 'message__meta';

@@ -226,9 +226,49 @@ test('validation errors return 400 without leaking internals', { skip: d1Skip },
   }
 });
 
+test('PATCH /api/conversations/:id renames a user-owned chat with validation', { skip: d1Skip }, async () => {
+  const tokenA = await sign({ payload: { sub: 'uid-user-a' } });
+  const tokenB = await sign({ payload: { sub: 'uid-user-b' } });
+  const created = await (await call(tokenA, { method: 'POST', body: { title: 'Old title' } })).json();
+  const id = created.conversation.id;
+
+  const renamed = await call(tokenA, {
+    path: `/api/conversations/${id}`,
+    method: 'PATCH',
+    body: { title: '  New title  ' },
+  });
+  assert.equal(renamed.status, 200);
+  const body = await renamed.json();
+  assert.equal(body.conversation.title, 'New title');
+  assert.equal(body.conversation.id, id);
+  assert.equal(body.conversation.userId, undefined, 'must not expose internal userId');
+
+  const stored = await call(tokenA, { path: `/api/conversations/${id}` });
+  assert.equal((await stored.json()).conversation.title, 'New title');
+
+  const foreign = await call(tokenB, {
+    path: `/api/conversations/${id}`,
+    method: 'PATCH',
+    body: { title: 'Hijacked' },
+  });
+  await assertRejected(foreign, 404, 'not_found');
+
+  const still = await call(tokenA, { path: `/api/conversations/${id}` });
+  assert.equal((await still.json()).conversation.title, 'New title');
+
+  for (const title of ['', '   ', 'x'.repeat(201), 42, null]) {
+    const bad = await call(tokenA, {
+      path: `/api/conversations/${id}`,
+      method: 'PATCH',
+      body: { title },
+    });
+    await assertRejected(bad, 400, 'invalid_input');
+  }
+});
+
 test('wrong method returns 405 with Allow header', { skip: d1Skip }, async () => {
   const tokenA = await sign({ payload: { sub: 'uid-user-a' } });
-  const res = await call(tokenA, { path: '/api/conversations', method: 'PATCH', body: {} });
+  const res = await call(tokenA, { path: '/api/conversations', method: 'PUT', body: {} });
   assert.equal(res.status, 405);
   assert.equal(res.headers.get('allow'), 'GET, POST');
 });

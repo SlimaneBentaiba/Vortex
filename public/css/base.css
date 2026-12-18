@@ -43,7 +43,7 @@
   --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI Variable Text",
           "Segoe UI", Roboto, "Noto Sans Arabic", "Helvetica Neue", Arial, sans-serif;
   --sidebar-width: 17.5rem;
-  --column: 44rem;
+  --column: 60rem;
 }
 
 *, *::before, *::after { box-sizing: border-box; }

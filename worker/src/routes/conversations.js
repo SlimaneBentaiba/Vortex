@@ -115,6 +115,31 @@ async function handleGet(user, request, env, params) {
   return json({ conversation: conversationView(conversation) });
 }
 
+async function handleRename(user, request, env, params) {
+  const contentType = request.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    return badRequest('Content-Type must be application/json.');
+  }
+  let input;
+  try {
+    input = await readJsonBody(request);
+  } catch {
+    return badRequest('Invalid JSON body.');
+  }
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return badRequest('Request body must be a JSON object.');
+  }
+  if (typeof input.title !== 'string' || input.title.trim().length === 0) {
+    return badRequest('Title must be a non-empty string.');
+  }
+  if (input.title.trim().length > MAX_TITLE_LENGTH) {
+    return badRequest(`Title exceeds ${MAX_TITLE_LENGTH} characters.`);
+  }
+  const conversation = await repoFor(env).renameConversation(user.uid, params.id, input.title);
+  if (!conversation) return notFound();
+  return json({ conversation: conversationView(conversation) });
+}
+
 async function handleDelete(user, request, env, params) {
   const deleted = await repoFor(env).deleteConversation(user.uid, params.id);
   if (!deleted) return notFound();
@@ -156,6 +181,7 @@ export const conversationRoutes = [
     path: '/api/conversations/:id',
     methods: {
       GET: (request, env, ctx, params) => withAuth(request, env, (user) => handleGet(user, request, env, params)),
+      PATCH: (request, env, ctx, params) => withAuth(request, env, (user) => handleRename(user, request, env, params)),
       DELETE: (request, env, ctx, params) => withAuth(request, env, (user) => handleDelete(user, request, env, params)),
     },
   },

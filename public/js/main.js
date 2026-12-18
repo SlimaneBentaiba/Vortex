@@ -8,6 +8,7 @@ import {
   listConversations,
   getConversation,
   listConversationMessages,
+  renameConversation,
   deleteConversation,
   listMemories,
   createMemory,
@@ -102,8 +103,11 @@ const conversationsUI = createConversationsUI({
     openConversation(id);
     sidebar.close({ restoreFocus: false });
   },
-  onDelete: (id) => {
-    deleteSavedConversation(id);
+  onDelete: (id, title) => {
+    deleteSavedConversation(id, title);
+  },
+  onRename: (id, title) => {
+    renameSavedConversation(id, title);
   },
 });
 
@@ -245,10 +249,147 @@ async function openConversation(id) {
   refreshConversations();
 }
 
-async function deleteSavedConversation(id) {
-  const confirmed = typeof window.confirm === 'function'
-    ? window.confirm('Delete this chat permanently?')
-    : false;
+function buildDialog(className, titleText) {
+  const dialog = document.createElement('dialog');
+  dialog.className = `confirm-dialog ${className}`;
+  const title = document.createElement('h2');
+  title.className = 'confirm-dialog__title';
+  title.textContent = titleText;
+  dialog.append(title);
+  return { dialog, title };
+}
+
+function openDialog(dialog, focusTarget) {
+  document.body.append(dialog);
+  if (typeof dialog.showModal === 'function') {
+    if (!dialog.open) dialog.showModal();
+  } else if (typeof dialog.setAttribute === 'function') {
+    dialog.setAttribute('open', '');
+  }
+  if (focusTarget && typeof focusTarget.focus === 'function') focusTarget.focus();
+}
+
+function closeDialog(dialog) {
+  if (typeof dialog.close === 'function') {
+    try { dialog.close(); } catch { /* ignore */ }
+  } else if (typeof dialog.removeAttribute === 'function') {
+    dialog.removeAttribute('open');
+  }
+  if (dialog.parentNode && typeof dialog.remove === 'function') dialog.remove();
+}
+
+/** Liquid Glass confirmation dialog (replaces the native browser confirm prompt). */
+function confirmDialog({ titleText, message, confirmLabel = 'Delete', danger = true }) {
+  return new Promise((resolve) => {
+    const { dialog } = buildDialog('confirm-dialog--confirm', titleText);
+    const text = document.createElement('p');
+    text.className = 'confirm-dialog__message';
+    text.textContent = message;
+    const actions = document.createElement('div');
+    actions.className = 'confirm-dialog__actions';
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'confirm-dialog__button confirm-dialog__cancel';
+    cancel.textContent = 'Cancel';
+    const confirm = document.createElement('button');
+    confirm.type = 'button';
+    confirm.className = `confirm-dialog__button ${danger ? 'confirm-dialog__delete' : 'confirm-dialog__save'}`;
+    confirm.textContent = confirmLabel;
+    actions.append(cancel);
+    actions.append(confirm);
+    dialog.append(text);
+    dialog.append(actions);
+
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      closeDialog(dialog);
+      resolve(value);
+    };
+    cancel.addEventListener('click', () => finish(false));
+    confirm.addEventListener('click', () => finish(true));
+    dialog.addEventListener('cancel', (event) => {
+      event.preventDefault();
+      finish(false);
+    });
+    dialog.addEventListener('click', (event) => {
+      if (event.target === dialog) finish(false);
+    });
+    openDialog(dialog, cancel);
+  });
+}
+
+/** Liquid Glass prompt dialog used to rename a saved chat. */
+function promptDialog({ titleText, label, initialValue = '', confirmLabel = 'Save' }) {
+  return new Promise((resolve) => {
+    const { dialog } = buildDialog('confirm-dialog--prompt', titleText);
+    const fieldLabel = document.createElement('label');
+    fieldLabel.className = 'visually-hidden';
+    fieldLabel.textContent = label;
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'confirm-dialog__input';
+    input.value = initialValue;
+    input.maxLength = 200;
+    const actions = document.createElement('div');
+    actions.className = 'confirm-dialog__actions';
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'confirm-dialog__button confirm-dialog__cancel';
+    cancel.textContent = 'Cancel';
+    const save = document.createElement('button');
+    save.type = 'button';
+    save.className = 'confirm-dialog__button confirm-dialog__save';
+    save.textContent = confirmLabel;
+    actions.append(cancel);
+    actions.append(save);
+    dialog.append(fieldLabel);
+    dialog.append(input);
+    dialog.append(actions);
+
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      closeDialog(dialog);
+      resolve(value);
+    };
+    const submit = () => {
+      const value = input.value.trim();
+      if (!value) {
+        input.focus();
+        return;
+      }
+      finish(value);
+    };
+    cancel.addEventListener('click', () => finish(null));
+    save.addEventListener('click', submit);
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        submit();
+      }
+    });
+    dialog.addEventListener('cancel', (event) => {
+      event.preventDefault();
+      finish(null);
+    });
+    dialog.addEventListener('click', (event) => {
+      if (event.target === dialog) finish(null);
+    });
+    openDialog(dialog, input);
+  });
+}
+
+async function deleteSavedConversation(id, title = '') {
+  const confirmed = await confirmDialog({
+    titleText: 'Delete chat?',
+    message: title
+      ? `"${title}" will be permanently deleted. This cannot be undone.`
+      : 'This chat will be permanently deleted. This cannot be undone.',
+    confirmLabel: 'Delete',
+  });
   if (!confirmed) return;
 
   const result = await deleteConversation(id);
@@ -261,6 +402,27 @@ async function deleteSavedConversation(id) {
   if (currentConversationId === id) {
     setCurrentConversation(null, null);
     chat.clear();
+  }
+  refreshConversations();
+}
+
+async function renameSavedConversation(id, currentTitle = '') {
+  const nextTitle = await promptDialog({
+    titleText: 'Rename chat',
+    label: 'Chat title',
+    initialValue: currentTitle,
+    confirmLabel: 'Save',
+  });
+  if (nextTitle === null || nextTitle === currentTitle) return;
+  const result = await renameConversation(id, nextTitle);
+  if (!result.ok) {
+    chat.addError(result.error === 'unauthorized'
+      ? 'Your session has expired. Please sign in again.'
+      : 'Could not rename that chat. Please try again.');
+    return;
+  }
+  if (currentConversationId === id) {
+    setCurrentConversation(id, result.conversation?.title || nextTitle);
   }
   refreshConversations();
 }

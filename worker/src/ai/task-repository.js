@@ -336,6 +336,20 @@ export function createTaskRepository(db, { now, newId = defaultId } = {}) {
     return (res?.meta?.changes ?? 0) > 0;
   }
 
+  async function renameConversation(userId, id, title) {
+    const uid = requireUserId(userId);
+    const convId = requireId(id, 'id');
+    const nextTitle = requireString(title, 'title', { max: EXECUTION_LIMITS.maxTitleLength });
+    const ts = nowIso(now);
+    const res = await stmt(
+      `UPDATE conversations SET title = ?, updated_at = ?
+       WHERE user_id = ? AND id = ?`,
+      nextTitle, ts, uid, convId,
+    ).run();
+    if ((res?.meta?.changes ?? 0) === 0) return null;
+    return getConversation(uid, convId);
+  }
+
   async function deleteConversation(userId, id) {
     const uid = requireUserId(userId);
     const convId = requireId(id, 'id');
@@ -924,6 +938,7 @@ export function createTaskRepository(db, { now, newId = defaultId } = {}) {
     getConversation,
     listConversations,
     archiveConversation,
+    renameConversation,
     deleteConversation,
     // Messages
     appendMessage,

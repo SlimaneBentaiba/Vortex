@@ -155,11 +155,16 @@
   line-height: 1.7;
 }
 .sidebar .saved-chat__open[aria-current="true"] { background: var(--surface-3); box-shadow: var(--specular); }
-.saved-chat__delete { color: var(--ink-soft); }
+.saved-chat__delete,
+.saved-chat__rename { color: var(--ink-soft); }
+.saved-chat__rename { font-size: 1.1rem; }
 @media (hover: hover) and (pointer: fine) {
-  .saved-chat__delete { opacity: 0; }
+  .saved-chat__delete,
+  .saved-chat__rename { opacity: 0; }
   .saved-chat:hover .saved-chat__delete,
-  .saved-chat:focus-within .saved-chat__delete { opacity: 1; }
+  .saved-chat:hover .saved-chat__rename,
+  .saved-chat:focus-within .saved-chat__delete,
+  .saved-chat:focus-within .saved-chat__rename { opacity: 1; }
 }
 
 /* ---------- Sidebar footer ---------- */
@@ -192,12 +197,21 @@
   min-height: 0;
   max-width: var(--column);
   margin-inline: auto;
-  padding: 1.5rem 1rem;
+  padding-block: 1.5rem;
+  padding-inline: clamp(0.75rem, 3vw, 2rem);
   overflow-y: auto;
+  overflow-x: hidden;
   overscroll-behavior: contain;
   -webkit-mask-image: linear-gradient(transparent, #000 1.25rem, #000 calc(100% - 1.25rem), transparent);
   mask-image: linear-gradient(transparent, #000 1.25rem, #000 calc(100% - 1.25rem), transparent);
 }
+.chat__log::-webkit-scrollbar { width: 8px; }
+.chat__log::-webkit-scrollbar-track { background: transparent; }
+.chat__log::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: var(--radius-pill);
+}
+.chat__log::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.24); }
 .chat__log:focus-visible { -webkit-mask-image: none; mask-image: none; outline-offset: -2px; }
 .chat__log > * { flex: none; }
 
@@ -221,14 +235,17 @@
 
 .message {
   max-width: 85%;
+  min-width: 0;
   text-align: start;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: break-word;
   white-space: pre-wrap;
 }
 .message:dir(rtl) { line-height: 1.75; }
 .message--user {
   align-self: flex-end;
-  padding: 0.65rem 1.05rem;
+  padding-block: 0.65rem;
+  padding-inline: 1.05rem;
   background: var(--surface-3);
   border: 1px solid var(--line);
   box-shadow: var(--specular);
@@ -237,7 +254,48 @@
 }
 /* The bubble sits on the frame's right; keep its tail there for RTL text too. */
 .message--user:dir(rtl) { border-end-end-radius: 1.35rem; border-end-start-radius: 0.4rem; }
-.message--assistant { align-self: stretch; max-width: 100%; padding: 0.25rem; line-height: 1.65; }
+.message--assistant {
+  align-self: stretch;
+  max-width: 100%;
+  min-width: 0;
+  padding-block: 0.25rem;
+  padding-inline: 0.25rem;
+  line-height: 1.65;
+  white-space: normal;
+}
+.message--assistant.message--plain { white-space: pre-wrap; }
+
+/* Assistant markdown (built with DOM nodes, never innerHTML). */
+.message__body { display: grid; gap: 0.6rem; min-width: 0; }
+.message__paragraph { margin: 0; overflow-wrap: break-word; }
+.message__heading { margin: 0; font-size: 1.05rem; font-weight: 650; line-height: 1.35; }
+.message__heading--1 { font-size: 1.2rem; }
+.message__list { display: grid; gap: 0.2rem; padding-inline-start: 1.35rem; }
+.message__list--bullet { list-style: disc; }
+.message__list--ordered { list-style: decimal; }
+.message__inline-code {
+  padding-inline: 0.3rem;
+  padding-block: 0.05rem;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 0.35rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.875em;
+}
+.message__codeblock {
+  margin: 0;
+  padding: 0.75rem;
+  overflow-x: auto;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.85rem;
+  line-height: 1.5;
+  white-space: pre;
+}
+.message__body strong { font-weight: 650; }
+.message__body em { font-style: italic; }
 
 .message__meta { margin-top: 0.4rem; color: var(--ink-soft); font-size: 0.75rem; letter-spacing: 0.01em; unicode-bidi: plaintext; }
 
@@ -253,6 +311,7 @@
   --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11'/%3E%3C/svg%3E");
 }
 .message__speak:hover { color: var(--ink); }
+.message__speak--active { color: var(--ink); background: var(--fill-hover); }
 
 .notice {
   align-self: stretch;
@@ -573,6 +632,51 @@ select.planner__input option { background: var(--surface-2); }
 .planner__goal-percent { color: var(--ink-soft); font-variant-numeric: tabular-nums; }
 
 .planner__goal-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.6rem; margin-top: 1.5rem; }
+
+/* ---------- Confirm / rename dialogs (Liquid Glass) ---------- */
+.confirm-dialog {
+  width: min(26rem, calc(100% - 2rem));
+  padding: 1.25rem;
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-l);
+  box-shadow: var(--specular), var(--lift);
+  color: var(--ink);
+}
+.confirm-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.65);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+.confirm-dialog__title { margin-bottom: 0.5rem; font-size: 1.125rem; font-weight: 650; }
+.confirm-dialog__message { color: var(--ink-soft); font-size: 0.9375rem; overflow-wrap: anywhere; }
+.confirm-dialog__input {
+  width: 100%;
+  min-height: 2.75rem;
+  margin-top: 0.75rem;
+  padding-block: 0.5rem;
+  padding-inline: 0.85rem;
+  background: var(--fill);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-s);
+  color: var(--ink);
+}
+.confirm-dialog__actions { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1rem; }
+.confirm-dialog__button {
+  min-height: 2.75rem;
+  padding-inline: 1rem;
+  background: var(--fill);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  color: var(--ink);
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+.confirm-dialog__button:hover { background: var(--fill-hover); }
+.confirm-dialog__delete { background: var(--danger); border-color: transparent; color: #000000; font-weight: 600; }
+.confirm-dialog__save { background: var(--current); border-color: transparent; color: var(--on-current); font-weight: 600; }
 
 /* ---------- Dialogs: centred panel on wide screens, bottom sheet on phones ---------- */
 :is(.settings-dialog, .memory-dialog) {
