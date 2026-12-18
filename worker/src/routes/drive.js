@@ -113,7 +113,8 @@ function redirect(location) {
 }
 
 function appResult(origin, result, reason = null) {
-  return redirect(`${origin}/#drive=${result}${reason ? `&reason=${encodeURIComponent(reason)}` : ''}`);
+  const base = origin.endsWith('.github.io') ? `${origin}/Vortex` : origin;
+  return redirect(`${base}/#drive=${result}${reason ? `&reason=${encodeURIComponent(reason)}` : ''}`);
 }
 
 /** Get a fresh access token for the user's active connection, or fail cleanly. */
