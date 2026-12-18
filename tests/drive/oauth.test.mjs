@@ -18,7 +18,7 @@ import {
 
 const SECRET = Buffer.alloc(32, 7).toString('base64url');
 const OTHER_SECRET = Buffer.alloc(32, 9).toString('base64url');
-const SCOPE = 'https://www.googleapis.com/auth/drive.file';
+const SCOPE = 'https://www.googleapis.com/auth/drive';
 const NOW = Date.parse('2026-12-15T10:00:00.000Z');
 
 const expectCode = async (promise, code, pattern = /./) => {
@@ -30,7 +30,7 @@ const expectCode = async (promise, code, pattern = /./) => {
   });
 };
 
-test('R7 oauth: constants point at Google and only drive.file', () => {
+test('R7 oauth: constants point at Google and the full Drive scope', () => {
   assert.equal(DRIVE_OAUTH.authorizeUrl, 'https://accounts.google.com/o/oauth2/v2/auth');
   assert.equal(DRIVE_OAUTH.tokenUrl, 'https://oauth2.googleapis.com/token');
   assert.equal(DRIVE_OAUTH.revokeUrl, 'https://oauth2.googleapis.com/revoke');
@@ -83,7 +83,7 @@ test('R7 oauth: createState refuses bad users, origins and lifetimes', async () 
   await assert.rejects(() => createState({ userId: 'u1', origin: 'https://app.test', secret: SECRET, now: NOW, ttlMs: 24 * 3600 * 1000 }));
 });
 
-test('R7 oauth: authorization URL uses drive.file only, offline access and the state', async () => {
+test('R7 oauth: authorization URL uses the Drive scope, offline access and the state', async () => {
   const state = await createState({ userId: 'user-a', origin: 'https://app.test', secret: SECRET, now: NOW });
   const url = new URL(buildAuthorizationUrl({
     clientId: 'client-id', redirectUri: 'https://worker.example/api/drive/callback', state,
@@ -98,7 +98,7 @@ test('R7 oauth: authorization URL uses drive.file only, offline access and the s
   assert.equal(url.searchParams.get('include_granted_scopes'), 'false');
   assert.equal(url.searchParams.get('state'), state);
   assert.equal(url.searchParams.get('client_secret'), null);
-  assert.ok(!url.toString().includes('drive.readonly'));
+  assert.ok(!url.toString().includes('drive.file'));
 });
 
 test('R7 oauth: code exchange sends the right request and returns the refresh token', async () => {
@@ -132,7 +132,7 @@ test('R7 oauth: exchange rejects broader scopes, a missing refresh token and fai
   const respond = (payload, status = 200) => async () => new Response(JSON.stringify(payload), { status });
 
   await expectCode(exchangeCode({
-    ...base, fetchImpl: respond({ refresh_token: 'r', scope: `${SCOPE} https://www.googleapis.com/auth/drive` }),
+    ...base, fetchImpl: respond({ refresh_token: 'r', scope: `${SCOPE} https://www.googleapis.com/auth/drive.readonly` }),
   }), 'scope_not_allowed');
   await expectCode(exchangeCode({
     ...base, fetchImpl: respond({ refresh_token: 'r', scope: 'https://www.googleapis.com/auth/drive.readonly' }),

@@ -42,6 +42,10 @@ import {
   disconnectDrive,
   createDriveFile,
   findDriveFiles,
+  readDriveFileContent,
+  updateDriveFileContent,
+  renameDriveFile,
+  trashDriveFile,
   synthesizeSpeech,
   transcribeAudio,
   getVoiceBriefing,
@@ -148,7 +152,6 @@ const driveUI = createDriveUI({
     getDriveStatus,
     getDriveConnectUrl,
     disconnectDrive,
-    createDriveFile,
     findDriveFiles,
   },
   onStatus: (message) => say(message),
@@ -539,6 +542,28 @@ async function submitTurn(text) {
           }),
           ...(proposal.expectedUpdateTime ? { expectedUpdateTime: proposal.expectedUpdateTime } : {}),
         }),
+      });
+    }
+
+    if (result.driveProposal) {
+      chat.addDriveProposal(result.driveProposal, {
+        onConfirm: (proposal) => {
+          switch (proposal?.action) {
+            case 'create':
+              return createDriveFile(
+                { name: proposal.name, content: proposal.content },
+                { confirmed: true },
+              );
+            case 'update':
+              return updateDriveFileContent(proposal.fileId, proposal.content);
+            case 'rename':
+              return renameDriveFile(proposal.fileId, proposal.newName);
+            case 'trash':
+              return trashDriveFile(proposal.fileId);
+            default:
+              return Promise.resolve({ ok: false, error: 'invalid_input' });
+          }
+        },
       });
     }
   } catch {

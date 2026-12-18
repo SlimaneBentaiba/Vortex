@@ -1,8 +1,8 @@
 // Google Drive file helpers (R7).
 //
 // Uses the Drive REST API v3 directly with fetch (no npm dependency). The
-// OAuth token only carries the drive.file scope, so Drive shows only files
-// VORTEX creates or the user picks. Input is validated before any network
+// The OAuth token carries the full Drive scope, so the app can list, search,
+// read and manage the user's files. Input is validated before any network
 // call; provider responses and names are treated as data and bounded.
 //
 // Error messages never include the access token or the provider body.
@@ -19,6 +19,8 @@ const MAX_QUERY = 200;
 const MAX_LIMIT = 50;
 const DEFAULT_LIMIT = 20;
 const MAX_ID = 200;
+const MAX_ID_RE = /^[A-Za-z0-9_.-]{1,200}$/;
+const GOOGLE_DOC_MIME = 'application/vnd.google-apps.document';
 const MAX_MIME = 100;
 const MAX_TOKEN = 4096;
 const CONTROL_RE = /[\u0000-\u001f\u007f]/;
@@ -69,18 +71,27 @@ function safeUrl(value) {
   }
 }
 
+function cleanId(value) {
+  if (typeof value !== 'string' || !MAX_ID_RE.test(value) || value.length > MAX_ID) {
+    throw invalid('fileId is not valid.');
+  }
+  return value;
+}
+
 function fileView(raw, fallbackName = '') {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   if (typeof raw.id !== 'string' || raw.id.length === 0 || raw.id.length > MAX_ID) return null;
   const rawName = typeof raw.name === 'string' ? raw.name : fallbackName;
   const name = rawName.replace(CONTROL_RE, ' ').slice(0, MAX_NAME);
-  return {
+  const view = {
     id: raw.id,
     name,
     mimeType: typeof raw.mimeType === 'string' ? raw.mimeType.slice(0, MAX_MIME) : null,
     modifiedTime: typeof raw.modifiedTime === 'string' ? raw.modifiedTime.slice(0, 40) : null,
     webViewLink: safeUrl(raw.webViewLink),
   };
+  if (typeof raw.trashed === 'boolean') view.trashed = raw.trashed;
+  return view;
 }
 
 function limitTimeout(timeoutMs, fallback = 10_000) {
@@ -103,6 +114,9 @@ async function driveFetch(url, init, fetchImpl, timeoutMs) {
   if (response.status === 401 || response.status === 403) {
     throw new DriveFilesError('drive_auth_failed', 'Google Drive access was refused. Reconnect Google Drive.');
   }
+  if (response.status === 404) {
+    throw new DriveFilesError('not_found', 'The file was not found in Google Drive.');
+  }
   if (!response.ok) throw new DriveFilesError('drive_unavailable', 'Google Drive is unavailable right now.');
   try {
     return await response.json();
@@ -111,8 +125,35 @@ async function driveFetch(url, init, fetchImpl, timeoutMs) {
   }
 }
 
+async function driveFetchText(url, init, fetchImpl, timeoutMs) {
+  if (typeof fetchImpl !== 'function') throw new DriveFilesError('drive_unavailable', 'Google Drive is unavailable right now.');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), limitTimeout(timeoutMs));
+  let response;
+  try {
+    response = await fetchImpl(url, { ...init, signal: controller.signal });
+  } catch {
+    throw new DriveFilesError('drive_unavailable', 'Google Drive is unavailable right now.');
+  } finally {
+    clearTimeout(timer);
+  }
+  if (!response) throw new DriveFilesError('drive_unavailable', 'Google Drive is unavailable right now.');
+  if (response.status === 401 || response.status === 403) {
+    throw new DriveFilesError('drive_auth_failed', 'Google Drive access was refused. Reconnect Google Drive.');
+  }
+  if (response.status === 404) {
+    throw new DriveFilesError('not_found', 'The file was not found in Google Drive.');
+  }
+  if (!response.ok) throw new DriveFilesError('drive_unavailable', 'Google Drive is unavailable right now.');
+  try {
+    return (await response.text()).slice(0, MAX_CONTENT_BYTES * 2);
+  } catch {
+    throw new DriveFilesError('drive_unavailable', 'Google Drive returned an invalid response.');
+  }
+}
+
 /**
- * Create one file in the user's Drive (visible to the app under drive.file).
+ * Create one file in the user's Drive.
  * @returns {Promise<{file: {id: string, name: string, mimeType: string|null, modifiedTime: string|null, webViewLink: string|null}}>}
  */
 export async function createDriveFile({
@@ -157,7 +198,7 @@ export async function createDriveFile({
 }
 
 /**
- * Find files the app can see under drive.file. An empty query lists recent files.
+ * Find files the app can see. An empty query lists recent files.
  * @returns {Promise<{files: Array<object>}>}
  */
 export async function findDriveFiles({
@@ -199,4 +240,107 @@ export async function findDriveFiles({
   return { files };
 }
 
-export { DRIVE_API };
+/**
+ * Read text content from one Drive file. Google Docs are exported as plain
+ * text. Returns the file view plus bounded content.
+ */
+export async function readDriveFile({
+  accessToken, fileId, fetchImpl = fetch, timeoutMs,
+} = {}) {
+  const token = requireToken(accessToken);
+  const id = cleanId(fileId);
+  const fields = encodeURIComponent('id,name,mimeType,modifiedTime,webViewLink');
+  const headers = { Authorization: `Bearer ${token}`, Accept: 'application/json' };
+  const meta = await driveFetch(`${DRIVE_API.base}/files/${encodeURIComponent(id)}?fields=${fields}`, {
+    method: 'GET',
+    headers,
+  }, fetchImpl, timeoutMs);
+  const view = fileView(meta);
+  if (!view) throw new DriveFilesError('drive_unavailable', 'Google Drive returned an invalid response.');
+
+  let content;
+  if (view.mimeType === GOOGLE_DOC_MIME) {
+    const exportUrl = `${DRIVE_API.base}/files/${encodeURIComponent(id)}/export?mimeType=${encodeURIComponent('text/plain')}`;
+    content = await driveFetchText(exportUrl, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token}`, Accept: 'text/plain' },
+    }, fetchImpl, timeoutMs);
+  } else {
+    const mediaUrl = `${DRIVE_API.base}/files/${encodeURIComponent(id)}?alt=media&fields=${fields}`;
+    content = await driveFetchText(mediaUrl, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token}` },
+    }, fetchImpl, timeoutMs);
+  }
+  return { file: { ...view, content: content.slice(0, MAX_CONTENT_BYTES) } };
+}
+
+/** Replace the text content of one existing Drive file. */
+export async function updateDriveFileContent({
+  accessToken, fileId, content, fetchImpl = fetch, timeoutMs,
+} = {}) {
+  const token = requireToken(accessToken);
+  const id = cleanId(fileId);
+  if (typeof content !== 'string') throw invalid('content must be a string.');
+  if (new TextEncoder().encode(content).length > MAX_CONTENT_BYTES) {
+    throw invalid('content is too large.');
+  }
+  const url = `${DRIVE_API.uploadBase}/files/${encodeURIComponent(id)}?uploadType=media&fields=${encodeURIComponent('id,name,mimeType,modifiedTime,webViewLink')}`;
+  const payload = await driveFetch(url, {
+    method: 'PATCH',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': DEFAULT_MIME,
+      Accept: 'application/json',
+    },
+    body: content,
+  }, fetchImpl, timeoutMs);
+  const file = fileView(payload);
+  if (!file) throw new DriveFilesError('drive_unavailable', 'Google Drive returned an invalid response.');
+  return { file };
+}
+
+/** Rename one Drive file. */
+export async function renameDriveFile({
+  accessToken, fileId, name, fetchImpl = fetch, timeoutMs,
+} = {}) {
+  const token = requireToken(accessToken);
+  const id = cleanId(fileId);
+  const cleanFileName = cleanName(name);
+  const url = `${DRIVE_API.base}/files/${encodeURIComponent(id)}?fields=${encodeURIComponent('id,name,mimeType,modifiedTime,webViewLink')}`;
+  const payload = await driveFetch(url, {
+    method: 'PATCH',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({ name: cleanFileName }),
+  }, fetchImpl, timeoutMs);
+  const file = fileView(payload, cleanFileName);
+  if (!file) throw new DriveFilesError('drive_unavailable', 'Google Drive returned an invalid response.');
+  return { file };
+}
+
+/** Move one Drive file to Trash (never a permanent delete). */
+export async function trashDriveFile({
+  accessToken, fileId, fetchImpl = fetch, timeoutMs,
+} = {}) {
+  const token = requireToken(accessToken);
+  const id = cleanId(fileId);
+  const url = `${DRIVE_API.base}/files/${encodeURIComponent(id)}?fields=${encodeURIComponent('id,name,mimeType,modifiedTime,webViewLink,trashed')}`;
+  const payload = await driveFetch(url, {
+    method: 'PATCH',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({ trashed: true }),
+  }, fetchImpl, timeoutMs);
+  const file = fileView(payload);
+  if (!file) throw new DriveFilesError('drive_unavailable', 'Google Drive returned an invalid response.');
+  return { file: { ...file, trashed: true } };
+}
+
+export { DRIVE_API, MAX_CONTENT_BYTES };

@@ -92,7 +92,7 @@ test('R9 UI: browser code keeps secrets out and only calls the Worker API', () =
 test('R9 service worker: voice modules are precached and the cache version is bumped', () => {
   assert.match(sw, /'js\/voice\/player\.js'/);
   assert.match(sw, /'js\/voice\/recorder\.js'/);
-  assert.match(sw, /const CACHE_VERSION = 'v17'/);
+  assert.match(sw, /const CACHE_VERSION = 'v18'/);
   assert.doesNotMatch(sw, /CACHE_VERSION = 'v12'/);
   assert.doesNotMatch(sw, /CACHE_VERSION = 'v13'/);
 });

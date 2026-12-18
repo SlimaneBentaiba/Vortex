@@ -1,9 +1,8 @@
 // Google Drive UI (R7).
 //
-// Lets the signed-in user connect Google Drive (drive.file scope only), see
-// the connection state, disconnect it, and create or find files. All text is
-// built with textContent (CSP-safe). The UI never sees tokens or secrets; the
-// Worker keeps the encrypted refresh token.
+// Compact dialog: connection status, connect/reconnect and disconnect buttons,
+// and a quick summary of recent files. All text is built with textContent
+// (CSP-safe). The UI never sees tokens or secrets.
 
 const GOOGLE_CONSENT_PREFIX = 'https://accounts.google.com/';
 
@@ -11,7 +10,7 @@ const DRIVE_ERROR_TEXT = {
   access_denied: 'Google Drive access was not granted.',
   oauth_error: 'Google sign-in failed. Please try again.',
   oauth_failed: 'Google sign-in failed. Please try again.',
-  scope_not_allowed: 'Only the drive.file permission is accepted.',
+  scope_not_allowed: 'The required Google Drive permission was not granted.',
   missing_refresh_token: 'Google did not return a refresh token. Please try again.',
   missing_code: 'Google did not return a sign-in code. Please try again.',
   storage_error: 'The connection could not be saved. Please try again.',
@@ -71,58 +70,27 @@ export function createDriveUI({
   const connectionSection = el('section', 'notifications-section');
   connectionSection.append(el('p', 'settings-label', 'Connection'));
   const connectionText = el('p', 'settings-backend drive-connection', 'Not connected.');
+  const reconnectNote = el('p', 'notice notice--error drive-reconnect', 'Reconnect Drive to grant updated access.');
+  reconnectNote.hidden = true;
   const connectButton = el('button', 'send-button drive-connect', 'Connect Google Drive');
   connectButton.type = 'button';
   const disconnectButton = el('button', 'nav__item nav__item--action drive-disconnect', 'Disconnect Google Drive');
   disconnectButton.type = 'button';
   disconnectButton.hidden = true;
-  connectionSection.append(connectionText, connectButton, disconnectButton);
+  connectionSection.append(connectionText, reconnectNote, connectButton, disconnectButton);
   dialog.append(connectionSection);
 
-  // ---- Create file ----
-  const createForm = el('form', 'planner__goal-form drive-create-form');
-  createForm.autocomplete = 'off';
-  createForm.hidden = true;
-  const nameLabel = el('label', 'settings-label', 'File name ');
-  const nameInput = el('input', 'planner__input');
-  nameInput.type = 'text';
-  nameInput.maxLength = 200;
-  nameInput.placeholder = 'VORTEX note.txt';
-  nameInput.required = true;
-  nameLabel.append(nameInput);
-  const contentLabel = el('label', 'settings-label', 'Content ');
-  const contentInput = el('textarea', 'planner__input');
-  contentInput.rows = 3;
-  contentInput.maxLength = 100000;
-  contentInput.placeholder = 'Text to save';
-  contentLabel.append(contentInput);
-  const createButton = el('button', 'send-button drive-create-submit', 'Create file');
-  createButton.type = 'submit';
-  createForm.append(nameLabel, contentLabel, createButton);
-  dialog.append(createForm);
-
-  // ---- Find files ----
-  const findForm = el('form', 'planner__goal-form drive-find-form');
-  findForm.autocomplete = 'off';
-  findForm.hidden = true;
-  const findLabel = el('label', 'settings-label', 'Find files by name ');
-  const findInput = el('input', 'planner__input');
-  findInput.type = 'text';
-  findInput.maxLength = 200;
-  findInput.placeholder = 'Exam';
-  findLabel.append(findInput);
-  const findButton = el('button', 'send-button drive-find-submit', 'Find files');
-  findButton.type = 'submit';
-  findForm.append(findLabel, findButton);
-  dialog.append(findForm);
-
+  // ---- Quick summary ----
+  const summarySection = el('section', 'notifications-section drive-summary');
+  summarySection.append(el('p', 'settings-label', 'Quick summary'));
+  const summaryText = el('p', 'settings-backend drive-summary-text', 'Not connected.');
   const fileList = el('ul', 'planner__list drive-files');
-  fileList.hidden = true;
-  dialog.append(fileList);
+  summarySection.append(summaryText, fileList);
+  dialog.append(summarySection);
 
   root.append(dialog);
 
-  const state = { configured: false, connected: false };
+  const state = { configured: false, connected: false, needsReconnect: false };
 
   function clear(node) {
     while (node.firstChild) node.removeChild(node.firstChild);
@@ -131,20 +99,47 @@ export function createDriveUI({
   function applyStatus(info) {
     state.configured = Boolean(info.configured);
     state.connected = Boolean(info.connected);
+    state.needsReconnect = Boolean(info.needsReconnect);
     if (!state.configured) {
       connectionText.textContent = 'Google Drive is not configured on this server.';
+    } else if (state.connected && state.needsReconnect) {
+      connectionText.textContent = 'Connected with limited access.';
     } else if (state.connected) {
       const since = typeof info.connectedAt === 'string' ? info.connectedAt.slice(0, 10) : null;
       connectionText.textContent = since ? `Connected since ${since}.` : 'Connected.';
     } else {
       connectionText.textContent = 'Not connected.';
     }
-    connectButton.hidden = state.connected;
+    reconnectNote.hidden = !(state.configured && state.connected && state.needsReconnect);
+    connectButton.textContent = state.needsReconnect ? 'Reconnect Google Drive' : 'Connect Google Drive';
+    connectButton.hidden = state.connected && !state.needsReconnect;
     connectButton.disabled = !state.configured;
     disconnectButton.hidden = !state.connected;
-    createForm.hidden = !state.connected;
-    findForm.hidden = !state.connected;
-    fileList.hidden = !state.connected;
+    summarySection.hidden = !(state.configured && state.connected && !state.needsReconnect);
+  }
+
+  async function loadSummary() {
+    clear(fileList);
+    if (!(state.configured && state.connected && !state.needsReconnect)) {
+      summaryText.textContent = state.needsReconnect
+        ? 'Reconnect Drive to grant updated access.'
+        : 'Not connected.';
+      return;
+    }
+    summaryText.textContent = 'Loading recent files\u2026';
+    const result = await api.findDriveFiles('', 5);
+    if (!result.ok) {
+      summaryText.textContent = result.message || 'Could not load recent files.';
+      return;
+    }
+    const files = Array.isArray(result.files) ? result.files : [];
+    summaryText.textContent = files.length === 0
+      ? 'No files yet. Ask in chat to create one.'
+      : `${files.length} recent file${files.length === 1 ? '' : 's'}. Ask in chat to search, read or manage files.`;
+    for (const file of files) {
+      const date = typeof file.modifiedTime === 'string' ? ` (${file.modifiedTime.slice(0, 10)})` : '';
+      fileList.append(el('li', 'planner__item', `${file.name}${date}`));
+    }
   }
 
   async function load() {
@@ -155,6 +150,7 @@ export function createDriveUI({
       return;
     }
     applyStatus(result);
+    await loadSummary();
     const { result: hash, reason } = hashResult();
     if (hash === 'connected' && state.connected) {
       status.textContent = 'Google Drive connected.';
@@ -197,50 +193,6 @@ export function createDriveUI({
       onStatus('Google Drive disconnected.');
     } catch {
       status.textContent = 'Could not disconnect Google Drive.';
-    }
-  });
-
-  createForm.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    status.textContent = 'Creating file\u2026';
-    try {
-      const result = await api.createDriveFile({ name: nameInput.value, content: contentInput.value });
-      if (!result.ok) {
-        status.textContent = result.message || 'Could not create the file.';
-        return;
-      }
-      const fileName = result.file?.name || 'File';
-      nameInput.value = '';
-      contentInput.value = '';
-      status.textContent = `Created ${fileName} in Google Drive.`;
-      onStatus('File created in Google Drive.');
-    } catch {
-      status.textContent = 'Could not create the file.';
-    }
-  });
-
-  findForm.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    clear(fileList);
-    status.textContent = 'Searching\u2026';
-    try {
-      const result = await api.findDriveFiles(findInput.value);
-      if (!result.ok) {
-        status.textContent = result.message || 'Could not search Google Drive.';
-        return;
-      }
-      const files = Array.isArray(result.files) ? result.files : [];
-      if (files.length === 0) {
-        fileList.append(el('li', 'planner__note', 'No files found.'));
-      } else {
-        for (const file of files) {
-          const date = typeof file.modifiedTime === 'string' ? ` (${file.modifiedTime.slice(0, 10)})` : '';
-          fileList.append(el('li', 'planner__item', `${file.name}${date}`));
-        }
-      }
-      status.textContent = `Found ${files.length} file${files.length === 1 ? '' : 's'}.`;
-    } catch {
-      status.textContent = 'Could not search Google Drive.';
     }
   });
 

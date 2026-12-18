@@ -11,7 +11,8 @@ import { startLocalD1, d1Available } from '../d1/d1-env.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..');
 const MIGRATION = '0009_google_drive.sql';
-const SCOPE = 'https://www.googleapis.com/auth/drive.file';
+const SCOPE_MIGRATION = '0012_drive_full_scope.sql';
+const SCOPE = 'https://www.googleapis.com/auth/drive';
 const NOW = '2026-12-15T10:00:00.000Z';
 const CIPHER = 'A'.repeat(64);
 const IV = 'B'.repeat(16);
@@ -46,7 +47,7 @@ test('R7 SQLite: migration 0009 applies on top of 0001..0008 and enforces the sa
   const files = [
     '0001_memory_core.sql', '0002_agent_runtime.sql', '0003_agent_runtime_fixes.sql',
     '0004_agent_runtime_limits.sql', '0005_agent_runtime_terminal_guards.sql',
-    '0006_planner_schema.sql', '0007_notifications.sql', '0008_tools.sql', MIGRATION,
+    '0006_planner_schema.sql', '0007_notifications.sql', '0008_tools.sql', MIGRATION, SCOPE_MIGRATION,
   ];
   for (const file of files) raw.exec(readFileSync(join(ROOT, 'migrations', file), 'utf8'));
   let seq = 0;
@@ -61,10 +62,14 @@ test('R7 SQLite: migration 0009 applies on top of 0001..0008 and enforces the sa
   assert.throws(
     () => raw.prepare(
       `INSERT INTO google_drive_connections (user_id, id, refresh_token_ciphertext, refresh_token_iv, scope, created_at, updated_at)
-       VALUES ('u1', 'raw-1', ?, ?, 'https://www.googleapis.com/auth/drive', ?, ?)`,
+       VALUES ('u1', 'raw-1', ?, ?, 'https://www.googleapis.com/auth/drive.readonly', ?, ?)`,
     ).run(CIPHER, IV, NOW, NOW),
     /CHECK constraint failed|constraint/i,
   );
+  assert.ok(raw.prepare(
+    `INSERT INTO google_drive_connections (user_id, id, refresh_token_ciphertext, refresh_token_iv, scope, created_at, updated_at, revoked_at)
+     VALUES ('u1', 'raw-legacy', ?, ?, 'https://www.googleapis.com/auth/drive.file', ?, ?, ?)`,
+  ).run(CIPHER, IV, NOW, NOW, NOW), 'legacy drive.file rows remain allowed');
   assert.throws(
     () => raw.prepare(
       `INSERT INTO google_drive_connections (user_id, id, refresh_token_ciphertext, refresh_token_iv, scope, created_at, updated_at)
@@ -161,7 +166,7 @@ test('R7 repository (D1): validation rejects bad input safely', { skip: d1Skip }
   await expectCode(repo.saveConnection('u1', { ...base, ciphertext: 'not valid!' }), 'invalid_input');
   await expectCode(repo.saveConnection('u1', { ...base, iv: 'tiny' }), 'invalid_input');
   await expectCode(repo.saveConnection('u1', { ...base, id: 'bad id!' }), 'invalid_input');
-  await expectCode(repo.saveConnection('u1', { ...base, scope: 'https://www.googleapis.com/auth/drive' }), 'invalid_input');
+  await expectCode(repo.saveConnection('u1', { ...base, scope: 'https://www.googleapis.com/auth/drive.readonly' }), 'invalid_input');
   await expectCode(repo.getActiveConnection('x'.repeat(129)), 'invalid_input');
   await expectCode(repo.listConnections('u1', { limit: 0 }), 'invalid_input');
   assert.equal(await repo.getActiveConnection('u1'), null, 'rejected writes store nothing');

@@ -14,7 +14,8 @@ import { startLocalD1, d1Available } from '../d1/d1-env.mjs';
 
 const PROJECT = 'test-project';
 const OWNER = 'owner@example.com';
-const SCOPE = 'https://www.googleapis.com/auth/drive.file';
+const SCOPE = 'https://www.googleapis.com/auth/drive';
+const confirm = { 'X-Confirm': 'true' };
 const SECRET = Buffer.alloc(32, 7).toString('base64url');
 const ENV = {
   ALLOWED_ORIGINS: 'https://app.test',
@@ -128,8 +129,8 @@ async function sign(sub) {
   return `${input}.${b64url(new Uint8Array(signature))}`;
 }
 
-const api = (token, path, { method = 'GET', body, env = ENV, origin = null } = {}) => {
-  const headers = { 'CF-Connecting-IP': '203.0.113.1' };
+const api = (token, path, { method = 'GET', body, env = ENV, origin = null, headers: extra = {} } = {}) => {
+  const headers = { 'CF-Connecting-IP': '203.0.113.1', ...extra };
   if (token) headers.Authorization = `Bearer ${token}`;
   if (origin) headers.Origin = origin;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
@@ -175,7 +176,7 @@ test('R7 drive API: user routes require auth; the callback requires a valid sign
 test('R7 drive API: status is honest about configuration and connection state', { skip: d1Skip }, async () => {
   const token = await sign('uid-a');
   const unconfigured = await (await api(token, '/api/drive/status', { env: NO_DRIVE_ENV })).json();
-  assert.deepEqual(unconfigured, { configured: false, connected: false, scope: SCOPE, connectedAt: null });
+  assert.deepEqual(unconfigured, { configured: false, connected: false, scope: SCOPE, storedScope: null, needsReconnect: false, connectedAt: null });
 
   const initial = await (await api(token, '/api/drive/status')).json();
   assert.equal(initial.configured, true);
@@ -189,7 +190,7 @@ test('R7 drive API: status is honest about configuration and connection state', 
   assert.equal(JSON.stringify(connected).includes('refresh'), false);
 });
 
-test('R7 drive API: connect requires config and an allow-listed origin, and requests drive.file only', { skip: d1Skip }, async () => {
+test('R7 drive API: connect requires config and an allow-listed origin, and requests the Drive scope', { skip: d1Skip }, async () => {
   const token = await sign('uid-a');
   assert.equal((await api(token, '/api/drive/connect', { env: NO_DRIVE_ENV, origin: 'https://app.test' })).status, 503);
 
@@ -263,7 +264,7 @@ test('R7 drive API: callback refuses denied access, bad state and broader scopes
   assert.equal(noSecret.status, 503);
 
   google.codeResponder = async () => new Response(JSON.stringify({
-    refresh_token: 'refresh-token-a', scope: `${SCOPE} https://www.googleapis.com/auth/drive`,
+    refresh_token: 'refresh-token-a', scope: `${SCOPE} https://www.googleapis.com/auth/drive.readonly`,
   }), { status: 200 });
   const broad = await api(null, `/api/drive/callback?code=code-1&state=${encodeURIComponent(state)}`);
   assert.equal(broad.status, 302);
@@ -285,22 +286,22 @@ test('R7 drive API: callback refuses denied access, bad state and broader scopes
 
 test('R7 drive API: create and find a file require a connection and validate input', { skip: d1Skip }, async () => {
   const token = await sign('uid-a');
-  const notConnected = await api(token, '/api/drive/files', { method: 'POST', body: { name: 'a.txt', content: 'hi' } });
+  const notConnected = await api(token, '/api/drive/files', { method: 'POST', headers: confirm, body: { name: 'a.txt', content: 'hi' } });
   assert.equal(notConnected.status, 409);
   assert.equal((await notConnected.json()).error, 'not_connected');
   const listNone = await api(token, '/api/drive/files');
   assert.equal(listNone.status, 409);
 
   await seedConnection('uid-a');
-  const badJson = await api(token, '/api/drive/files', { method: 'POST', body: '{bad' });
+  const badJson = await api(token, '/api/drive/files', { method: 'POST', headers: confirm, body: '{bad' });
   assert.equal(badJson.status, 400);
-  const arrayBody = await api(token, '/api/drive/files', { method: 'POST', body: '[]' });
+  const arrayBody = await api(token, '/api/drive/files', { method: 'POST', headers: confirm, body: '[]' });
   assert.equal(arrayBody.status, 400);
   for (const body of [
     { name: '', content: 'x' }, { name: 'ok.txt', content: 5 },
     { name: 'bad\u0000.txt', content: 'x' }, { name: 'ok.txt', content: 'x', extra: true },
   ]) {
-    const bad = await api(token, '/api/drive/files', { method: 'POST', body });
+    const bad = await api(token, '/api/drive/files', { method: 'POST', headers: confirm, body });
     assert.equal(bad.status, 400, JSON.stringify(body));
   }
   const badLimit = await api(token, '/api/drive/files?limit=0');
@@ -317,7 +318,7 @@ test('R7 drive API: create and find use a refreshed token and stay user scoped',
   await seedConnection('uid-a', 'refresh-token-a');
 
   const created = await api(tokenA, '/api/drive/files', {
-    method: 'POST', body: { name: 'VORTEX note.txt', content: 'Hello world' },
+    method: 'POST', headers: confirm, body: { name: 'VORTEX note.txt', content: 'Hello world' },
   });
   assert.equal(created.status, 201);
   const createdBody = await created.json();
@@ -346,7 +347,7 @@ test('R7 drive API: create and find use a refreshed token and stay user scoped',
   assert.equal(listUrl.searchParams.get('pageSize'), '5');
 
   // User B has no connection and cannot use user A's.
-  const bCreate = await api(tokenB, '/api/drive/files', { method: 'POST', body: { name: 'b.txt', content: 'x' } });
+  const bCreate = await api(tokenB, '/api/drive/files', { method: 'POST', headers: confirm, body: { name: 'b.txt', content: 'x' } });
   assert.equal(bCreate.status, 409);
   assert.equal((await api(tokenB, '/api/drive/files')).status, 409);
   const bDisconnect = await api(tokenB, '/api/drive/disconnect', { method: 'POST' });

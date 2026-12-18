@@ -8,11 +8,13 @@
 // Isolation: every statement is scoped by the verified user id. Raw database
 // messages are never exposed.
 
+import { DRIVE_SCOPE, DRIVE_LEGACY_SCOPE } from './crypto.js';
+
 const ID_RE = /^[A-Za-z0-9_.:-]{1,100}$/;
 const CIPHER_RE = /^[A-Za-z0-9_-]{16,2048}$/;
 const IV_RE = /^[A-Za-z0-9_-]{12,64}$/;
 const MAX_USER_ID = 128;
-const SCOPE = 'https://www.googleapis.com/auth/drive.file';
+const ALLOWED_SCOPES = new Set([DRIVE_SCOPE, DRIVE_LEGACY_SCOPE]);
 
 export class DriveRepositoryError extends Error {
   constructor(code, message) {
@@ -37,8 +39,8 @@ function requireId(value) {
 }
 
 function requireScope(value) {
-  const scope = value === undefined || value === null ? SCOPE : value;
-  if (scope !== SCOPE) throw invalid('Only the drive.file scope is allowed.');
+  const scope = value === undefined || value === null ? DRIVE_SCOPE : value;
+  if (!ALLOWED_SCOPES.has(scope)) throw invalid('Only the Google Drive scope is allowed.');
   return scope;
 }
 

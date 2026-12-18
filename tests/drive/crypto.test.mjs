@@ -15,8 +15,8 @@ const SECRET = Buffer.alloc(32, 7).toString('base64url');
 const OTHER_SECRET = Buffer.alloc(32, 9).toString('base64url');
 const TOKEN = '1//0g-test-refresh-token-value_with-unicode-\u0645\u0631\u062d\u0628\u0627';
 
-test('R7 crypto: scope constant is drive.file only', () => {
-  assert.equal(DRIVE_SCOPE, 'https://www.googleapis.com/auth/drive.file');
+test('R7 crypto: scope constant is the full Google Drive scope', () => {
+  assert.equal(DRIVE_SCOPE, 'https://www.googleapis.com/auth/drive');
 });
 
 test('R7 crypto: a refresh token round-trips and the stored values never contain it', async () => {

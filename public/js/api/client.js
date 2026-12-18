@@ -605,14 +605,60 @@ export async function disconnectDrive() {
   return plannerRequest('/api/drive/disconnect', { method: 'POST' });
 }
 
-/** Create a file in the user's Google Drive (drive.file scope). */
-export async function createDriveFile(input) {
-  return plannerRequest('/api/drive/files', { method: 'POST', body: input ?? {} });
+async function driveWrite(path, { method, body, confirmed = false } = {}) {
+  if (!config.apiBaseUrl) return { ok: false, error: 'unconfigured' };
+  try {
+    const response = await apiRequest(path, {
+      method,
+      headers: {
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        ...(confirmed ? { 'X-Confirm': 'true' } : {}),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    if (response.ok) {
+      return { ok: true, ...((await readOptionalJson(response)) ?? {}) };
+    }
+    return errorResult(response);
+  } catch (error) {
+    return { ok: false, error: networkError(error) };
+  }
 }
 
-/** Find files the app can see under drive.file, optionally by name. */
+/** Create a file in the user's Google Drive. Confirmed from chat sends X-Confirm. */
+export async function createDriveFile(input, { confirmed = false } = {}) {
+  return driveWrite('/api/drive/files', { method: 'POST', body: input ?? {}, confirmed });
+}
+
+/** Find files in Google Drive, optionally by name. */
 export async function findDriveFiles(query = '', limit) {
   return plannerRequest(`/api/drive/files${plannerQuery({ q: query, limit })}`);
+}
+
+/** Read a text file or Google Doc from Google Drive. */
+export async function readDriveFileContent(fileId) {
+  return plannerRequest(`/api/drive/files/${encodeURIComponent(fileId)}/content`);
+}
+
+/** Replace a Drive file's content after confirmation. */
+export async function updateDriveFileContent(fileId, content) {
+  return driveWrite(`/api/drive/files/${encodeURIComponent(fileId)}/content`, {
+    method: 'PUT', body: { content }, confirmed: true,
+  });
+}
+
+/** Rename a Drive file after confirmation. */
+export async function renameDriveFile(fileId, name) {
+  return driveWrite(`/api/drive/files/${encodeURIComponent(fileId)}`, {
+    method: 'PATCH', body: { name }, confirmed: true,
+  });
+}
+
+/** Move a Drive file to Trash after confirmation (never permanent delete). */
+export async function trashDriveFile(fileId) {
+  return driveWrite(`/api/drive/files/${encodeURIComponent(fileId)}`, {
+    method: 'DELETE', confirmed: true,
+  });
 }
 
 // ---- Target (R8) ----

@@ -1,5 +1,5 @@
 // R7 acceptance test on a REAL local D1 database.
-// Proves the full Drive flow with mocked Google: connect with drive.file scope,
+// Proves the full Drive flow with mocked Google: connect with the full Drive scope,
 // the refresh token is stored encrypted, create a file, find that file, and
 // disconnect removes the local token and revokes it at Google.
 // Real Google OAuth and Drive are NOT contacted here (owner verifies those).
@@ -13,7 +13,7 @@ import { startLocalD1, d1Available } from '../d1/d1-env.mjs';
 
 const PROJECT = 'test-project';
 const OWNER = 'owner@example.com';
-const SCOPE = 'https://www.googleapis.com/auth/drive.file';
+const SCOPE = 'https://www.googleapis.com/auth/drive';
 const SECRET = Buffer.alloc(32, 11).toString('base64url');
 const ENV = {
   ALLOWED_ORIGINS: 'https://app.test',
@@ -130,8 +130,8 @@ async function sign(sub) {
   return `${input}.${b64url(new Uint8Array(signature))}`;
 }
 
-const api = (token, path, { method = 'GET', body, origin = null } = {}) => {
-  const headers = { 'CF-Connecting-IP': '203.0.113.1' };
+const api = (token, path, { method = 'GET', body, origin = null, headers: extra = {} } = {}) => {
+  const headers = { 'CF-Connecting-IP': '203.0.113.1', ...extra };
   if (token) headers.Authorization = `Bearer ${token}`;
   if (origin) headers.Origin = origin;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
@@ -155,13 +155,13 @@ test('R7 acceptance: connect with drive.file, create a file, find it, then disco
   assert.equal(before.configured, true);
   assert.equal(before.connected, false);
 
-  // 2. Connect: consent URL uses drive.file only.
+  // 2. Connect: consent URL uses the full Drive scope.
   const started = await api(token, '/api/drive/connect', { origin: 'https://app.test' });
   assert.equal(started.status, 200);
   const { authorizationUrl } = await started.json();
   const authUrl = new URL(authorizationUrl);
   const scopes = authUrl.searchParams.get('scope').split(' ');
-  assert.deepEqual(scopes, [SCOPE], 'the OAuth request asks for drive.file only');
+  assert.deepEqual(scopes, [SCOPE], 'the OAuth request asks for the full Drive scope');
   drive.scopesSeen.push(scopes);
   assert.equal(authUrl.searchParams.get('access_type'), 'offline');
 
@@ -180,8 +180,10 @@ test('R7 acceptance: connect with drive.file, create a file, find it, then disco
   assert.equal((await (await api(token, '/api/drive/status')).json()).connected, true);
 
   // 4. Create a file.
+  const confirm = { 'X-Confirm': 'true' };
   const created = await api(token, '/api/drive/files', {
     method: 'POST',
+    headers: confirm,
     body: { name: 'Exam plan.txt', content: 'Chapter 1 and Chapter 2' },
   });
   assert.equal(created.status, 201);
@@ -191,7 +193,7 @@ test('R7 acceptance: connect with drive.file, create a file, find it, then disco
   assert.equal(drive.files.get(file.id).content, 'Chapter 1 and Chapter 2');
 
   // A second file must not show up in the search below.
-  const other = await api(token, '/api/drive/files', { method: 'POST', body: { name: 'Shopping list.txt', content: 'Milk' } });
+  const other = await api(token, '/api/drive/files', { method: 'POST', headers: confirm, body: { name: 'Shopping list.txt', content: 'Milk' } });
   assert.equal(other.status, 201);
   assert.equal(drive.files.size, 2);
 
@@ -220,6 +222,6 @@ test('R7 acceptance: connect with drive.file, create a file, find it, then disco
   assert.equal(afterDisconnect.status, 409);
   assert.equal((await afterDisconnect.json()).error, 'not_connected');
 
-  // Every scope that left the Worker was drive.file only.
+  // Every scope that left the Worker was the full Drive scope.
   assert.ok(drive.scopesSeen.every((list) => list.length === 1 && list[0] === SCOPE));
 });

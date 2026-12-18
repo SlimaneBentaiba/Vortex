@@ -18,6 +18,7 @@ const MIGRATIONS = [
   '0009_google_drive.sql',
   '0010_voice.sql',
   '0011_voice_cache_gemini.sql',
+  '0012_drive_full_scope.sql',
 ];
 
 const TABLES = [
@@ -158,7 +159,7 @@ if (!d1Available) {
   before(async () => { env = await startLocalD1(); });
   after(async () => { await env?.stop(); });
 
-  test('R2: every migration 0001 -> 0011 is recorded once and a second apply is a no-op', async () => {
+  test('R2: every migration 0001 -> 0012 is recorded once and a second apply is a no-op', async () => {
     const { results } = await env.db.prepare('SELECT name FROM d1_migrations ORDER BY id').all();
     assert.deepEqual(results.map((row) => row.name), MIGRATIONS);
     assert.match(env.secondRunOutput, /No migrations to apply|no migrations|up to date/i);
@@ -325,7 +326,7 @@ if (!d1Available) {
   });
 
   test('R7: drive connections are user scoped, single-active and scope restricted', async () => {
-    const insert = (userId, id, scope = 'https://www.googleapis.com/auth/drive.file', revokedAt = null) => env.db.prepare(
+    const insert = (userId, id, scope = 'https://www.googleapis.com/auth/drive', revokedAt = null) => env.db.prepare(
       `INSERT INTO google_drive_connections
          (user_id, id, refresh_token_ciphertext, refresh_token_iv, scope, created_at, updated_at, revoked_at)
        VALUES (?, ?, 'ciphertext-value-1234', 'iv-value-1234', ?, '2026-12-15T00:00:00.000Z', '2026-12-15T00:00:00.000Z', ?)`,
@@ -336,9 +337,11 @@ if (!d1Available) {
     await assert.rejects(() => insert('u1', 'conn-2'), /UNIQUE|PRIMARY KEY/i);
     // Same id belongs to each user separately.
     await insert('u2', 'conn-1');
-    // Scope is pinned to drive.file only.
+    // Legacy drive.file stays allowed so old tokens can prompt a reconnect;
+    // other scopes are refused.
+    await insert('u3', 'conn-3', 'https://www.googleapis.com/auth/drive.file');
     await assert.rejects(
-      () => insert('u3', 'conn-3', 'https://www.googleapis.com/auth/drive'),
+      () => insert('u5', 'conn-5', 'https://www.googleapis.com/auth/drive.readonly'),
       /CHECK constraint failed|constraint/i,
     );
     // Empty secrets are refused.

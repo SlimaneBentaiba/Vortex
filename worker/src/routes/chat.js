@@ -16,6 +16,7 @@ import { detectMemoryProposal } from '../ai/memory-proposal.js';
 import { AGENT_STATUS, AGENT_ERROR_CODES } from '../ai/contracts.js';
 import { selectModel, PROVIDER_SECRET_ENV } from '../ai/router.js';
 import { handleTargetChat } from '../target/chat.js';
+import { handleDriveChat } from '../drive/chat.js';
 
 const MAX_MESSAGE_LENGTH = 4000;
 const CONVERSATION_ID_RE = /^[A-Za-z0-9_.:-]{1,100}$/;
@@ -234,6 +235,7 @@ export async function handleChat(request, env) {
   const memoryService = getService(env);
   let result = null;
   let targetProposal = null;
+  let driveProposal = null;
   try {
     const targetChat = await handleTargetChat({ env, message: trimmedMessage });
     if (targetChat && targetChat.handled) {
@@ -250,6 +252,25 @@ export async function handleChat(request, env) {
     }
   } catch {
     result = null;
+  }
+  if (!result) {
+    try {
+      const driveChat = await handleDriveChat({ env, userId, message: trimmedMessage });
+      if (driveChat && driveChat.handled) {
+        driveProposal = driveChat.driveProposal || null;
+        result = {
+          ok: true,
+          requestId,
+          status: AGENT_STATUS.COMPLETED,
+          response: driveChat.response,
+          errors: [],
+          toolRequests: [],
+          modelResult: null,
+        };
+      }
+    } catch {
+      result = null;
+    }
   }
   if (!result) {
     try {
@@ -308,6 +329,7 @@ export async function handleChat(request, env) {
     ...(assistantMessageId ? { assistantMessageId } : {}),
     ...(memoryProposal ? { memoryProposal } : {}),
     ...(targetProposal ? { targetProposal } : {}),
+    ...(driveProposal ? { driveProposal } : {}),
     response: result.response || null,
     ...(stableError ? { error: stableError } : {}),
     ...(result.modelResult

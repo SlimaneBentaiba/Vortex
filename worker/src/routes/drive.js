@@ -1,5 +1,7 @@
 // Google Drive API (R7): connection status, OAuth connect/callback, disconnect,
-// and create/find file endpoints. Scope is drive.file only.
+// and file list/search/read/create/update/rename/trash endpoints. Scope is the
+// full Google Drive scope. All write/delete routes require X-Confirm: true, and
+// delete means move to Trash (trashed: true), never permanent delete.
 //
 // The OAuth callback is authenticated by the HMAC-signed state value (it is a
 // browser redirect, so no Bearer token is present). Every other route uses
@@ -25,7 +27,15 @@ import {
   refreshAccessToken,
   revokeToken,
 } from '../drive/oauth.js';
-import { DriveFilesError, createDriveFile, findDriveFiles } from '../drive/files.js';
+import {
+  DriveFilesError,
+  createDriveFile,
+  findDriveFiles,
+  readDriveFile,
+  updateDriveFileContent,
+  renameDriveFile,
+  trashDriveFile,
+} from '../drive/files.js';
 
 const CONTROL_RE = /[\u0000-\u001f\u007f]/;
 const MAX_QUERY = 200;
@@ -43,6 +53,17 @@ class DriveRouteError extends Error {
 
 function badRequest(message) {
   return json({ error: 'invalid_input', message }, 400);
+}
+
+function confirmationRequired() {
+  return json({
+    error: 'confirmation_required',
+    message: 'Explicit confirmation required (header X-Confirm: true).',
+  }, 400);
+}
+
+function isConfirmed(request) {
+  return request.headers.get('x-confirm') === 'true';
 }
 
 function handleError(error) {
@@ -71,6 +92,8 @@ function handleError(error) {
     switch (error.code) {
       case 'invalid_input':
         return badRequest(error.message);
+      case 'not_found':
+        return json({ error: 'not_found', message: error.message }, 404);
       case 'drive_auth_failed':
         return json({ error: 'reconnect_required', message: error.message }, 409);
       default:
@@ -167,6 +190,8 @@ async function handleStatus(user, request, env) {
     configured,
     connected: Boolean(connection),
     scope: DRIVE_SCOPE,
+    storedScope: connection ? connection.scope : null,
+    needsReconnect: Boolean(connection) && connection.scope !== DRIVE_SCOPE,
     connectedAt: connection ? connection.createdAt : null,
   });
 }
@@ -249,6 +274,7 @@ async function handleDisconnect(user, request, env) {
 }
 
 async function handleCreateFile(user, request, env) {
+  if (!isConfirmed(request)) return confirmationRequired();
   const parsed = await readObject(request);
   if (parsed.error) return parsed.error;
   const { name, content, mimeType } = parsed.input;
@@ -290,6 +316,57 @@ async function handleFindFiles(user, request, env) {
   return json({ files: result.files });
 }
 
+async function handleReadFile(user, request, env, params) {
+  const repo = createDriveRepository(env.DB);
+  const result = await withAccessToken(env, user.uid, repo, (accessToken) => readDriveFile({
+    accessToken,
+    fileId: params.id,
+  }));
+  return json({ file: result.file });
+}
+
+async function handleRenameFile(user, request, env, params) {
+  if (!isConfirmed(request)) return confirmationRequired();
+  const parsed = await readObject(request);
+  if (parsed.error) return parsed.error;
+  for (const key of Object.keys(parsed.input)) {
+    if (key !== 'name') return badRequest(`${key} is not supported.`);
+  }
+  const repo = createDriveRepository(env.DB);
+  const result = await withAccessToken(env, user.uid, repo, (accessToken) => renameDriveFile({
+    accessToken,
+    fileId: params.id,
+    name: parsed.input.name,
+  }));
+  return json({ file: result.file });
+}
+
+async function handleUpdateFileContent(user, request, env, params) {
+  if (!isConfirmed(request)) return confirmationRequired();
+  const parsed = await readObject(request);
+  if (parsed.error) return parsed.error;
+  for (const key of Object.keys(parsed.input)) {
+    if (key !== 'content') return badRequest(`${key} is not supported.`);
+  }
+  const repo = createDriveRepository(env.DB);
+  const result = await withAccessToken(env, user.uid, repo, (accessToken) => updateDriveFileContent({
+    accessToken,
+    fileId: params.id,
+    content: parsed.input.content,
+  }));
+  return json({ file: result.file });
+}
+
+async function handleTrashFile(user, request, env, params) {
+  if (!isConfirmed(request)) return confirmationRequired();
+  const repo = createDriveRepository(env.DB);
+  const result = await withAccessToken(env, user.uid, repo, (accessToken) => trashDriveFile({
+    accessToken,
+    fileId: params.id,
+  }));
+  return json({ file: result.file });
+}
+
 export const driveRoutes = [
   {
     path: '/api/drive/status',
@@ -320,6 +397,20 @@ export const driveRoutes = [
     methods: {
       GET: (request, env) => withAuth(request, env, handleFindFiles),
       POST: (request, env) => withAuth(request, env, handleCreateFile),
+    },
+  },
+  {
+    path: '/api/drive/files/:id/content',
+    methods: {
+      GET: (request, env, ctx, params) => withAuth(request, env, (user) => handleReadFile(user, request, env, params)),
+      PUT: (request, env, ctx, params) => withAuth(request, env, (user) => handleUpdateFileContent(user, request, env, params)),
+    },
+  },
+  {
+    path: '/api/drive/files/:id',
+    methods: {
+      PATCH: (request, env, ctx, params) => withAuth(request, env, (user) => handleRenameFile(user, request, env, params)),
+      DELETE: (request, env, ctx, params) => withAuth(request, env, (user) => handleTrashFile(user, request, env, params)),
     },
   },
 ];

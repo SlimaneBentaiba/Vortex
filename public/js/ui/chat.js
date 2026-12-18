@@ -178,6 +178,56 @@ function proposalErrorMessage(error) {
   }
 }
 
+function driveProposalError(error) {
+  switch (error) {
+    case 'not_connected':
+      return 'Google Drive is not connected. Open Google Drive and connect it first.';
+    case 'reconnect_required':
+      return 'Reconnect Drive to grant updated access.';
+    case 'confirmation_required':
+      return 'This change needs explicit confirmation.';
+    case 'not_found':
+      return 'That file was not found in Google Drive.';
+    case 'drive_not_configured':
+      return 'Google Drive is not configured on this server.';
+    case 'drive_unavailable':
+      return 'Google Drive is unavailable right now. Please try again.';
+    case 'unauthorized':
+    case 'reauth_required':
+      return 'Your session has expired. Please sign in again.';
+    case 'invalid_input':
+      return 'That Drive request could not be saved. Please check the file name and text.';
+    default:
+      return 'Could not update Google Drive. Please try again.';
+  }
+}
+
+function driveProposalTitle(proposal) {
+  switch (proposal?.action) {
+    case 'create': return 'Create this Drive file?';
+    case 'update': return 'Update this Drive file?';
+    case 'rename': return 'Rename this Drive file?';
+    case 'trash': return 'Move this Drive file to Trash?';
+    default: return 'Confirm Google Drive change?';
+  }
+}
+
+function driveProposalText(proposal) {
+  const name = proposal?.name || 'file';
+  switch (proposal?.action) {
+    case 'create':
+      return `Create "${name}" in Google Drive.`;
+    case 'update':
+      return `Replace the content of "${name}" in Google Drive.`;
+    case 'rename':
+      return `Rename "${name}" to "${proposal?.newName || ''}" in Google Drive.`;
+    case 'trash':
+      return `Move "${name}" to Trash in Google Drive.`;
+    default:
+      return `Update "${name}" in Google Drive.`;
+  }
+}
+
 function targetProposalError(error) {
   switch (error) {
     case 'target_not_configured':
@@ -476,6 +526,96 @@ export function createChat({ log, emptyState, onSpeak, onStop }) {
     },
 
     /**
+     * Confirmation card for one Google Drive proposal. Nothing is written
+     * until the person clicks Confirm; Cancel discards the card.
+     */
+    addDriveProposal(proposal, { onConfirm, onCancel } = {}) {
+      removeLoading();
+      const card = document.createElement('div');
+      card.className = 'memory-proposal drive-proposal';
+
+      const title = document.createElement('p');
+      title.className = 'memory-proposal__title';
+      title.textContent = driveProposalTitle(proposal);
+
+      const content = document.createElement('p');
+      content.className = 'memory-proposal__content';
+      content.textContent = driveProposalText(proposal);
+
+      const actions = document.createElement('div');
+      actions.className = 'memory-proposal__actions';
+
+      const confirmButton = document.createElement('button');
+      confirmButton.type = 'button';
+      confirmButton.className = 'nav__item nav__item--action memory-proposal__confirm drive-proposal__confirm';
+      confirmButton.textContent = 'Confirm';
+
+      const cancelButton = document.createElement('button');
+      cancelButton.type = 'button';
+      cancelButton.className = 'nav__item memory-proposal__cancel drive-proposal__cancel';
+      cancelButton.textContent = 'Cancel';
+
+      const status = document.createElement('p');
+      status.className = 'notice memory-proposal__status';
+      status.hidden = true;
+      status.setAttribute('role', 'status');
+
+      let busy = false;
+      confirmButton.addEventListener('click', async () => {
+        if (busy) return;
+        busy = true;
+        confirmButton.disabled = true;
+        cancelButton.disabled = true;
+        status.hidden = true;
+        try {
+          const result = typeof onConfirm === 'function' ? await onConfirm(proposal) : null;
+          if (result && result.ok) {
+            card.className = 'memory-proposal drive-proposal memory-proposal--saved';
+            confirmButton.remove();
+            cancelButton.remove();
+            status.className = 'notice memory-proposal__status memory-proposal__status--saved';
+            status.hidden = false;
+            status.textContent = proposal?.action === 'trash'
+              ? 'Moved to Trash.'
+              : proposal?.action === 'rename'
+                ? 'Renamed.'
+                : proposal?.action === 'update'
+                  ? 'Updated.'
+                  : 'Created.';
+            return;
+          }
+          busy = false;
+          confirmButton.disabled = false;
+          cancelButton.disabled = false;
+          status.className = 'notice notice--error memory-proposal__status';
+          status.hidden = false;
+          status.textContent = driveProposalError(result && result.error);
+        } catch {
+          busy = false;
+          confirmButton.disabled = false;
+          cancelButton.disabled = false;
+          status.className = 'notice notice--error memory-proposal__status';
+          status.hidden = false;
+          status.textContent = driveProposalError('unreachable');
+        }
+      });
+
+      cancelButton.addEventListener('click', () => {
+        if (busy) return;
+        card.remove();
+        if (typeof onCancel === 'function') onCancel();
+      });
+
+      actions.append(confirmButton);
+      actions.append(cancelButton);
+      card.append(title);
+      card.append(content);
+      card.append(actions);
+      card.append(status);
+      append(card);
+    },
+
+    /**
      * Show the loading state while the reply is in flight: three pulsing dots
      * plus a screen-reader label. The dots are decorative; the label carries
      * the meaning. Motion stops under prefers-reduced-motion (base.css).
@@ -526,7 +666,7 @@ export function createChat({ log, emptyState, onSpeak, onStop }) {
 
     /** Reset to the empty state ("New chat"). */
     clear() {
-      log.querySelectorAll('.message, .notice, .memory-proposal, .target-proposal').forEach((n) => n.remove());
+      log.querySelectorAll('.message, .notice, .memory-proposal, .target-proposal, .drive-proposal').forEach((n) => n.remove());
       activeSpeakButton = null;
       emptyState.hidden = false;
     },

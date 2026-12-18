@@ -1,8 +1,8 @@
 // Google OAuth helpers for the Drive integration (R7).
 //
-// Web Crypto and fetch only: no npm dependency. The scope is pinned to
-// drive.file (files VORTEX creates or the user picks), so VORTEX never gets
-// access to the whole Drive. OAuth state is an HMAC-signed, short-lived value
+// Web Crypto and fetch only: no npm dependency. The scope is the full Google
+// Drive scope so chat can list, read, search and manage files. OAuth state is
+// an HMAC-signed, short-lived value
 // that binds the callback to one verified user id and one allow-listed origin.
 //
 // Errors carry a stable code and a safe message: Google's error body, the
@@ -183,8 +183,8 @@ function limitTimeout(timeoutMs, fallback = 8000) {
 }
 
 /**
- * Exchange one authorization code for tokens. Only drive.file is accepted and
- * a refresh token is required (the app always requests offline access).
+ * Exchange one authorization code for tokens. Only the Drive scope is accepted
+ * and a refresh token is required (the app always requests offline access).
  * @returns {Promise<{refreshToken: string, scope: string}>}
  */
 export async function exchangeCode({
@@ -218,7 +218,7 @@ export async function exchangeCode({
     ? payload.scope.split(/\s+/).filter(Boolean)
     : [];
   if (scopes.length !== 1 || scopes[0] !== DRIVE_SCOPE) {
-    throw new DriveOAuthError('scope_not_allowed', 'Only the Google Drive drive.file scope is allowed.');
+    throw new DriveOAuthError('scope_not_allowed', 'Only the Google Drive scope is allowed.');
   }
   if (typeof payload.refresh_token !== 'string' || payload.refresh_token.length === 0
     || payload.refresh_token.length > MAX_TOKEN_LENGTH) {

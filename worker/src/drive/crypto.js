@@ -12,7 +12,8 @@
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive';
+export const DRIVE_LEGACY_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 
 const KEY_BYTES = 32;
 const IV_BYTES = 12;
